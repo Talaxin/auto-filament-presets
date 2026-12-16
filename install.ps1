@@ -18,6 +18,11 @@ New-Item -ItemType Directory -Path $run -Force | Out-Null
 Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
 Expand-Archive -Path $zip -DestinationPath $run -Force
 Set-Location (Join-Path $run 'creality-filament-presets-main')
-# @(...) feeds input line by line: prompts still appear, but each answer is
-# echoed next to its prompt (piped input would otherwise be swallowed).
-@($input) | ForEach-Object { $_ } | & $py.Source install.py
+# If answers were piped in, feed them line by line (prompts stay readable).
+# Otherwise run normally so the installer reads your keyboard.
+$answers = @($input)
+if ($answers.Count -gt 0) {
+    $answers | & $py.Source install.py
+} else {
+    & $py.Source install.py
+}
