@@ -810,14 +810,14 @@ def prompt_connection(args=None):
         else:
             host = ""
             while not host:
-                host = ask("Printer IP address", allow_cancel=True)
+                host = ask("Printer IP address")
             pw = ""
             while not pw:
-                pw = ask_password("Root password", allow_cancel=True)
+                pw = ask_password("Root password")
             if ask_yes(f"Remember {host} so you don't have to type this next time?", True):
                 save_printer(host, pw)
     if not pw:
-        pw = ask_password("Root password", allow_cancel=True)
+        pw = ask_password("Root password")
     info(f"Connecting to {host} ...")
     printer = connect_with_retry(host, pw, saved=saved)
     for d in load_saved_printers():  # refresh the label with the model the printer reports
@@ -1118,7 +1118,7 @@ def main():
         if not action:
             idx = choose("What do you want to do?",
                          ["Install filament presets into Creality Print (CP7/CP8)",
-                          "Install filament presets into a printer (K3/K2 via SSH)",
+                          "Install filament presets into a printer (via SSH)",
                           "Show how to get root on the printer",
                           "Remove filament presets from Creality Print / Printer",
                           "Reboot the printer (if new profiles are not showing up)",
