@@ -14,10 +14,17 @@ if (-not $py) {
 }
 
 Write-Host 'Downloading creality-filament-presets...'
+$origin = (Get-Location).Path
 New-Item -ItemType Directory -Path $run -Force | Out-Null
 Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
 Expand-Archive -Path $zip -DestinationPath $run -Force
 Set-Location (Join-Path $run 'creality-filament-presets-main')
 # Run directly so the installer reads your keyboard. (Do not pipe $input here:
 # when this script itself runs via `irm | iex`, $input is not empty.)
-& $py.Source install.py
+try {
+    & $py.Source install.py
+} finally {
+    # leave the user back where they started, not in the downloaded copy
+    Set-Location $origin
+    Write-Host "Back in $origin"
+}
