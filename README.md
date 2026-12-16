@@ -15,8 +15,9 @@ nozzle.
 - **Removes presets** again from Creality Print or from the printer, if you change your mind.
 - **Installs the presets into a printer's material library** (K3, K2 Plus, ...)
   over SSH, so the touchscreen and the slicer agree on what is loaded. After
-  writing, the printer's app stack is restarted; if the new profiles still do
-  not show up, the menu has a "Reboot the printer" option.
+  writing, the printer reboots (the only safe way to reload the database - a
+  partial app-stack restart can take the printer off the network); the menu
+  also has a "Reboot the printer" option.
 - **Explains how to get root access** on the printer.
 
 ## Quick start (Windows)
@@ -93,7 +94,7 @@ python install.py --action printer --dry-run --yes   # preview only
 ```
 
 `--dry-run` shows exactly what would be written and changes nothing.
-`--reboot` reboots the printer after writing (the default is a faster app-stack restart).
+The printer is rebooted after writing so the new profiles load.
 
 ## Root access on the printer
 

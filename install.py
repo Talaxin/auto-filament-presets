@@ -671,25 +671,17 @@ class Printer:
         rc, out = self.run(f"mv /tmp/mdb.new {DB_PATH} && chmod 644 {DB_PATH} && echo installed")
         info(f"{self.label}: {out}")
         self.run("sync", timeout=30)
-        if reboot:
-            self.reboot()
-        else:
-            self.restart_app()
+        self.reboot()
         return True
 
     def restart_app(self):
-        # init script name differs per model: app3_0 on the K3, app on the K2 family
-        rc, out = self.run("ls /etc/init.d/app* 2>/dev/null | head -n 1", timeout=15)
-        script = out.splitlines()[0].strip() if out.strip() else ""
-        if script:
-            info(f"{self.label}: restarting the app stack ({script}) ...")
-            self.run(f"{script} restart", timeout=180)
-            info(f"{self.label}: app stack restarted.")
-            info("If the new profiles still do not show up on the printer, use the")
-            info("'Reboot the printer' option in the menu (or --reboot).")
-            return True
-        warn(f"{self.label}: no app init script found; reboot the printer instead.")
-        return False
+        # Kept for compatibility: restarting the app stack over SSH is not safe
+        # (/etc/init.d/app runs kill_server.sh, which also kills wifi-server -
+        # the printer drops off the network and needs a power cycle, seen on a K3),
+        # so this just reboots, which comes back with everything started in order.
+        info(f"{self.label}: rebooting so the new profiles load ...")
+        self.reboot()
+        return True
 
     def reboot(self, wait=True):
         info(f"{self.label}: rebooting so the new profiles show up ...")
@@ -1101,7 +1093,7 @@ def main():
     ap.add_argument("--host", help="printer IP (skips the IP prompt; never prefilled)")
     ap.add_argument("--password", help="root password (skips the password prompt; never prefilled)")
     ap.add_argument("--dry-run", action="store_true", help="show what would happen, write nothing")
-    ap.add_argument("--reboot", action="store_true", help="reboot the printer after writing (default: restart the app stack)")
+    ap.add_argument("--reboot", action="store_true", help="(kept for compatibility: the printer is always rebooted after writing)")
     ap.add_argument("--yes", action="store_true", help="accept all defaults (non-interactive)")
     args = ap.parse_args()
 
