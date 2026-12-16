@@ -153,7 +153,21 @@ I'll add it to the built-in list and it will show up in the installer for everyo
 ### 2. Send your own profile (pull request)
 
 If you already tuned a profile for a brand that isn't included yet, you can
-contribute it directly:
+contribute it directly.
+
+**What happens when you open a PR:**
+
+1. GitHub shows the PR on the "Pull requests" tab with your branch and the
+   template filled in. It stays open until it is merged or closed.
+2. I (Talaxin) review the diff: the new entry in `FILAMENTS`, plausible values,
+   and the checklist. I may comment and ask for changes.
+3. Pushing more commits to the same branch updates the PR automatically.
+4. When it looks good I click **Merge**, and your profile is on `main` for
+   everyone (it also shows up in the next one-liner install).
+5. If it is not a fit, I explain why and close it - nothing is lost, your fork
+   keeps your work.
+
+**How to prepare it:**
 
 1. Fork this repository (the "Fork" button on GitHub).
 2. Add your filament to `FILAMENTS` in `install.py` (name, material, vendor,
