@@ -286,8 +286,12 @@ def install_cp(args, machine=None, dry_run=False):
         if dry_run:
             written.append(name)
             continue
-        with open(vf / (name + ".json"), "w", encoding="utf-8") as fh:
-            json.dump(preset, fh, indent=4)
+        try:
+            with open(vf / (name + ".json"), "w", encoding="utf-8") as fh:
+                json.dump(preset, fh, indent=4)
+        except PermissionError:
+            die(f"Permission denied writing to {vf}.\n"
+                "On Windows, run PowerShell as Administrator and try again.")
         written.append(name)
 
     if dry_run:
