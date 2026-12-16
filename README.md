@@ -40,7 +40,7 @@ Then pick what you want from the menu:
 ```
 What do you want to do?
   1) Install filament presets into Creality Print (CP7/CP8)
-  2) Install filament presets into a printer (K3/K2 via SSH)
+  2) Install filament presets into a printer (via SSH)
   3) Show how to get root on the printer
   4) Remove filament presets from Creality Print / Printer
   5) Reboot the printer (if new profiles are not showing up)
@@ -78,8 +78,8 @@ Before anything is installed you get a picker:
 ```
 
 Space toggles a brand (all its filaments) or a single filament, `A`/`D` select
-all/none, `E`/`C` expand/collapse every brand, arrows (or `W`/`S`) move, Enter
-finishes. Install only what you own, and remove single ones later with the
+all/none, `E`/`C` expand/collapse the focused brand, arrows (or `W`/`S`) move,
+Enter finishes. Install only what you own, and remove single ones later with the
 "Remove" menu entry.
 
 ## Non-interactive use
@@ -126,11 +126,13 @@ the script does is preceded by a timestamped backup on the printer.
 | Creality Print 7 | best-effort (detected automatically) |
 | K3 | tested |
 | K2 Plus | tested |
-| K2, K2 Pro, K2 SE, K1 series, Ender series, ... | offered, marked "untested" in the picker |
+| K2, K2 Pro, K2 SE, K1 series, Ender series, ... | offered per model, marked "untested" in the picker |
 
 The picker first lists the printers you have set up in Creality Print, then a
-full list with the popular families on top. If you test one of the untested
-models and it works, add it to `TESTED_MACHINES` in `install.py` (PRs welcome).
+full list with the popular families on top. You pick a printer *model* only:
+choosing, say, K2 Plus covers every nozzle size it has. If you test one of the
+untested models and it works, add it to `TESTED_MACHINES` in `install.py`
+(PRs welcome).
 
 ## Contributing
 
