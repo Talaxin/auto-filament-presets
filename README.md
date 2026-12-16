@@ -163,6 +163,9 @@ contribute it directly:
 4. Open a pull request against `main` with the "Profile contribution" template.
 5. I review it, click **Merge**, and it lands on GitHub for everyone.
 
+By opening a pull request you agree that your contribution is licensed under
+the same PolyForm Noncommercial license as the rest of the project.
+
 Not sure how? Even a half-finished profile is useful. Open the PR and I'll help
 clean it up.
 
@@ -174,4 +177,7 @@ thoroughly reviewed and tested on real hardware before release.
 ## License
 \n[PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0): noncommercial use only.
 
-PolyForm Noncommercial 1.0.0
+[PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0):
+free to use, modify and share for any noncommercial purpose (personal, hobby,
+education, research, nonprofits, government). Commercial use and selling are
+not allowed. See `LICENSE` for the full terms.
