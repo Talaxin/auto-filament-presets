@@ -190,15 +190,22 @@ def _render(rows, cursor, selected, expanded, title):
             print(f"{mark}   {box} {label}  ({spec[1]}, {spec[5]} C nozzle / {spec[9]} C bed)")
 
 
-def pick_presets(title, selected=None):
-    """Let the user pick which presets to install. Returns a set of names."""
-    selected = set(selected) if selected is not None else {f[0] for f in FILAMENTS}
+def pick_presets(title, selected=None, available=None):
+    """Let the user pick presets. Returns a set of names.
+
+    available limits the list (e.g. to what a printer actually has installed).
+    """
+    available = list(available) if available is not None else [f[0] for f in FILAMENTS]
+    all_names = set(available)
+    selected = set(selected) if selected is not None else set(available)
     expanded = {v: False for v in VENDORS}
     cursor = 0
-    by_vendor = group_by_vendor([f[0] for f in FILAMENTS])
+    by_vendor = {v: names for v, names in group_by_vendor(available).items()}
     while True:
         rows = []
         for v in VENDORS:
+            if v not in by_vendor:
+                continue
             rows.append(("vendor", v, by_vendor[v]))
             if expanded[v]:
                 for n in by_vendor[v]:
@@ -215,7 +222,7 @@ def pick_presets(title, selected=None):
             else:
                 selected.symmetric_difference_update({label})
         elif key == "a":
-            selected |= {f[0] for f in FILAMENTS}
+            selected |= all_names
         elif key == "d":
             selected.clear()
         elif key == "e":
@@ -642,6 +649,49 @@ def install_to_printer(args, dry_run=False, reboot=True):
         p.close()
 
 
+def remove_from_printer(args, dry_run=False, reboot=True):
+    p = prompt_connection(args)
+    try:
+        info(f"Connected: {p.label} ({p.host})")
+        db = p.read_db()
+        lst = db["result"]["list"]
+        info(f"{p.label}: {len(lst)} material entries")
+        present = sorted({x["base"].get("name") for x in lst if x["base"].get("name") in FILAMENT_BY_NAME})
+        if not present:
+            info("None of the bundled presets are on this printer.")
+            return True
+        if args.presets:
+            wanted = set(args.presets.split(","))
+        elif args.yes:
+            wanted = set(present)
+        else:
+            wanted = pick_presets("Select presets to remove from the printer", selected=set(), available=present)
+        if not wanted:
+            info("Nothing selected.")
+            return True
+        keep = [x for x in lst if x["base"].get("name") not in wanted]
+        removed = len(lst) - len(keep)
+        info(f"To remove: {removed} entries ({', '.join(sorted(wanted))})")
+        if not removed:
+            info("Nothing to do.")
+            return True
+        if not args.yes and not dry_run and not ask_yes("Remove these entries from the printer?", True):
+            info("Cancelled.")
+            return False
+        db["result"]["list"] = keep
+        db["result"]["count"] = len(keep)
+        return p.write_db(db, dry_run=dry_run, reboot=reboot)
+    finally:
+        p.close()
+
+
+def remove_presets(args, dry_run=False, reboot=True):
+    where = choose("Remove from where?", ["Creality Print", "Printer (K3/K2 via SSH)"])
+    if where == 0:
+        return install_cp(args, machine=args.machine, dry_run=dry_run, remove=True)
+    return remove_from_printer(args, dry_run=dry_run, reboot=reboot)
+
+
 # ---------------------------------------------------------------------------
 # root access instructions
 # ---------------------------------------------------------------------------
@@ -674,7 +724,7 @@ and the root password. Nothing is uploaded anywhere.
 # ---------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser(description="Creality filament preset installer")
-    ap.add_argument("--action", choices=["cp", "cp-remove", "printer", "root-info"],
+    ap.add_argument("--action", choices=["cp", "printer", "root-info", "remove"],
                     help="skip the interactive menu")
     ap.add_argument("--machine", help="printer model for CP presets, e.g. 'Creality K3'")
     ap.add_argument("--presets", help="comma-separated preset names (skips the picker)")
@@ -688,15 +738,15 @@ def main():
     if args.dry_run:
         info("DRY RUN: no files on your PC or printer will be changed.\n")
 
-    actions = ["cp", "cp-remove", "printer", "root-info", "exit"]
+    actions = ["cp", "printer", "root-info", "remove", "exit"]
     while True:  # interactive mode keeps returning to the menu
         action = args.action
         if not action:
             idx = choose("What do you want to do?",
                          ["Install filament presets into Creality Print (CP7/CP8)",
-                          "Remove filament presets from Creality Print",
                           "Install filament presets into a printer (K3/K2 via SSH)",
                           "Show how to get root on the printer",
+                          "Remove filament presets from Creality Print / Printer",
                           "Exit"])
             action = actions[idx]
         if action == "exit":
@@ -706,8 +756,8 @@ def main():
                 print(ROOT_TEXT)
             elif action == "cp":
                 install_cp(args, machine=args.machine, dry_run=args.dry_run)
-            elif action == "cp-remove":
-                install_cp(args, machine=args.machine, dry_run=args.dry_run, remove=True)
+            elif action == "remove":
+                remove_presets(args, dry_run=args.dry_run, reboot=not args.no_reboot)
             elif action == "printer":
                 install_to_printer(args, dry_run=args.dry_run, reboot=not args.no_reboot)
         except SystemExit as e:
