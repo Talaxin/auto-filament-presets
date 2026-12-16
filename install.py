@@ -4,9 +4,7 @@ Creality Filament Presets - interactive installer.
 
 Installs tuned filament presets (Overture / MarsWork / PolyDissolve S1) into:
   1. Creality Print (CP7 / CP8) as system presets, so Auto Mapping works;
-  2. A Creality printer's material database (K3, K2 Plus, ...) over SSH;
-  3. Optionally syncs the material libraries of two printers so both know
-     every entry.
+  2. A Creality printer's material database (K3, K2 Plus, ...) over SSH.
 
 Run with no arguments for the interactive menu, or see --help for flags.
 
@@ -644,56 +642,6 @@ def install_to_printer(args, dry_run=False, reboot=True):
         p.close()
 
 
-def sync_printers(args, dry_run=False):
-    a = prompt_connection(args)
-    info("Connected. Now the second printer:")
-    b = prompt_connection(args)
-    try:
-        da, dbb = a.read_db(), b.read_db()
-        na = {x["base"].get("name") for x in da["result"]["list"]}
-        nb = {x["base"].get("name") for x in dbb["result"]["list"]}
-        only_a = sorted(n for n in na - nb if n)
-        only_b = sorted(n for n in nb - na if n)
-        info(f"\n{a.label}: {len(da['result']['list'])} entries | {b.label}: {len(dbb['result']['list'])} entries")
-        info(f"\nOnly on {a.label} ({len(only_a)}):")
-        for n in only_a:
-            info(f"  {n}")
-        info(f"\nOnly on {b.label} ({len(only_b)}):")
-        for n in only_b:
-            info(f"  {n}")
-        if not only_a and not only_b:
-            info("\nBoth printers already share the same material library.")
-            return True
-        if args.yes or ask_yes("\nCopy all of these to the other printer (both directions)?", True):
-            by_name = defaultdict(list)
-            for x in dbb["result"]["list"]:
-                by_name[x["base"].get("name")].append(x)
-            added_b2a, _ = merge_entries(da, [by_name[n][0] for n in only_b], target_profile(da))
-            by_name = defaultdict(list)
-            for x in da["result"]["list"]:
-                by_name[x["base"].get("name")].append(x)
-            added_a2b, _ = merge_entries(dbb, [by_name[n][0] for n in only_a], target_profile(dbb))
-            info(f"\n{a.label} <- {b.label}: {len(added_b2a)} entries")
-            info(f"{b.label} <- {a.label}: {len(added_a2b)} entries")
-            # reboot one at a time: b first, then a
-            if added_a2b:
-                b.write_db(dbb, dry_run=dry_run)
-            if added_b2a:
-                a.write_db(da, dry_run=dry_run)
-            if dry_run:
-                info("\n[dry-run] Sync plan shown above; nothing was written.")
-            else:
-                info("\nSync complete. Both printers were rebooted to reload the database.")
-            return True
-        info("Cancelled.")
-        return False
-    finally:
-        try:
-            a.close()
-        except Exception:
-            pass
-
-
 # ---------------------------------------------------------------------------
 # root access instructions
 # ---------------------------------------------------------------------------
@@ -726,7 +674,7 @@ and the root password. Nothing is uploaded anywhere.
 # ---------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser(description="Creality filament preset installer")
-    ap.add_argument("--action", choices=["cp", "cp-remove", "printer", "sync", "root-info"],
+    ap.add_argument("--action", choices=["cp", "cp-remove", "printer", "root-info"],
                     help="skip the interactive menu")
     ap.add_argument("--machine", help="printer model for CP presets, e.g. 'Creality K3'")
     ap.add_argument("--presets", help="comma-separated preset names (skips the picker)")
@@ -740,7 +688,7 @@ def main():
     if args.dry_run:
         info("DRY RUN: no files on your PC or printer will be changed.\n")
 
-    actions = ["cp", "cp-remove", "printer", "sync", "root-info", "exit"]
+    actions = ["cp", "cp-remove", "printer", "root-info", "exit"]
     while True:  # interactive mode keeps returning to the menu
         action = args.action
         if not action:
@@ -748,7 +696,6 @@ def main():
                          ["Install filament presets into Creality Print (CP7/CP8)",
                           "Remove filament presets from Creality Print",
                           "Install filament presets into a printer (K3/K2 via SSH)",
-                          "Sync material libraries between two printers",
                           "Show how to get root on the printer",
                           "Exit"])
             action = actions[idx]
@@ -763,8 +710,6 @@ def main():
                 install_cp(args, machine=args.machine, dry_run=args.dry_run, remove=True)
             elif action == "printer":
                 install_to_printer(args, dry_run=args.dry_run, reboot=not args.no_reboot)
-            elif action == "sync":
-                sync_printers(args, dry_run=args.dry_run)
         except SystemExit as e:
             if args.action:
                 raise
