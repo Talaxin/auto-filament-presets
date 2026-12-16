@@ -44,8 +44,15 @@ What do you want to do?
   3) Show how to get root on the printer
   4) Remove filament presets from Creality Print / Printer
   5) Reboot the printer (if new profiles are not showing up)
-  6) Exit
+  6) Forget a saved printer (IP + password)
+  7) Exit
 ```
+
+Saved printers: the first time you connect to a printer, the script offers to
+remember its IP and password (stored locally in
+`%APPDATA%\creality-filament-presets\printers.json`, readable only by your
+Windows user). Next time you just pick it from the list. Use menu option 6 to
+forget one.
 
 For option 1, run PowerShell **as Administrator** (it writes into
 `C:\Program Files\Creality\...`). The printer steps work without it.
