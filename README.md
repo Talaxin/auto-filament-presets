@@ -13,8 +13,9 @@ the manufacturers' technical data sheets for a 0.4 mm nozzle.
   instead of falling back to Hyper PLA.
 - **Removes presets** again from Creality Print or from the printer, if you change your mind.
 - **Installs the presets into a printer's material library** (K3, K2 Plus, ...)
-  over SSH, so the touchscreen and the slicer agree on what is loaded. The
-  printer is rebooted afterwards so the new profiles show up.
+  over SSH, so the touchscreen and the slicer agree on what is loaded. After
+  writing, the printer's app stack is restarted; if the new profiles still do
+  not show up, the menu has a "Reboot the printer" option.
 - **Explains how to get root access** on the printer.
 
 ## Quick start (Windows)
@@ -41,7 +42,8 @@ What do you want to do?
   2) Install filament presets into a printer (K3/K2 via SSH)
   3) Show how to get root on the printer
   4) Remove filament presets from Creality Print / Printer
-  5) Exit
+  5) Reboot the printer (if new profiles are not showing up)
+  6) Exit
 ```
 
 For option 1, run PowerShell **as Administrator** (it writes into
@@ -83,7 +85,7 @@ python install.py --action printer --dry-run --yes   # preview only
 ```
 
 `--dry-run` shows exactly what would be written and changes nothing.
-`--no-reboot` restarts the printer's app stack instead of rebooting it.
+`--reboot` reboots the printer after writing (the default is a faster app-stack restart).
 
 ## Root access on the printer
 

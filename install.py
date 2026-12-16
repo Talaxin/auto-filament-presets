@@ -190,7 +190,7 @@ def _read_key():
 
 
 class _Screen:
-    """In-place redraw: cursor goes home and lines are overwritten, no full clear.
+    """In-place redraw: lines are overwritten in place, no full clear (no flicker).
 
     Only works on a real terminal; falls back to plain printing otherwise.
     """
@@ -203,30 +203,45 @@ class _Screen:
         line = line[:max(width - 1, 1)]
         return line + " " * (width - len(line))
 
-    def draw(self, lines):
+    def draw(self, lines, focus=None):
+        try:
+            size = os.get_terminal_size()
+        except OSError:
+            size = os.terminal_size((100, 50))
+        # window the list to the terminal height so the redraw never scrolls
+        maxrows = max(size.lines - 2, 8)
+        if len(lines) > maxrows:
+            head, body = lines[:3], lines[3:]
+            keep = maxrows - len(head)
+            if focus is not None:
+                fi = max(focus - len(head), 0)
+                start = max(0, min(fi - keep // 2, len(body) - keep))
+            else:
+                start = 0
+            lines = head + body[start:start + keep]
         if not self.live:
             print("\n".join(lines))
             print()
             return
-        try:
-            width = os.get_terminal_size().columns
-        except OSError:
-            width = 100
-        out = ["\x1b[H"]  # cursor home, no screen clear
+        out = []
         for i, line in enumerate(lines):
             old = self.prev[i] if i < len(self.prev) else None
-            if old != line:
-                out.append(self._fit(line, width) + "\r\n")
+            if old == line:
+                out.append("\x1b[1B")  # unchanged line: just move down one row
             else:
-                out.append("\x1b[B")  # unchanged line: just move down
+                out.append(self._fit(line, size.columns) + "\r\n")
         for _ in range(len(self.prev) - len(lines)):  # wipe lines that disappeared
-            out.append(self._fit("", width) + "\r\n")
-        sys.stdout.write("".join(out))
+            out.append(self._fit("", size.columns) + "\r\n")
+        total = len(lines) + max(0, len(self.prev) - len(lines))
+        # draw the block, then return the cursor to its start for the next draw
+        sys.stdout.write("".join(out) + (f"\x1b[{total}A" if total else ""))
         sys.stdout.flush()
         self.prev = list(lines)
 
     def done(self):
         if self.live:
+            if self.prev:
+                sys.stdout.write(f"\x1b[{len(self.prev)}B")
             sys.stdout.write("\r\n")
             sys.stdout.flush()
 
@@ -270,7 +285,7 @@ def pick_presets(title, selected=None, available=None):
                     for n in by_vendor[v]:
                         rows.append(("item", n, None))
             cursor = min(cursor, len(rows) - 1)
-            screen.draw(_rows_to_lines(rows, cursor, selected, expanded, title))
+            screen.draw(_rows_to_lines(rows, cursor, selected, expanded, title), focus=3 + cursor)
             key = _read_key()
             kind, label, names = rows[cursor]
             if key == " ":
@@ -568,7 +583,7 @@ class Printer:
             die(f"{self.label}: could not read {DB_PATH}: {out}")
         return json.loads(out)
 
-    def write_db(self, db, dry_run=False, reboot=True):
+    def write_db(self, db, dry_run=False, reboot=False):
         text = json.dumps(db, ensure_ascii=False)
         if dry_run:
             info(f"[dry-run] {self.label}: would write {len(db['result']['list'])} entries ({len(text)} bytes)")
@@ -600,7 +615,12 @@ class Printer:
         if "yes" in out:
             info(f"{self.label}: restarting the app stack ...")
             self.run("/etc/init.d/app3_0 restart", timeout=120)
-            info(f"{self.label}: app stack restarted")
+            info(f"{self.label}: app stack restarted.")
+            info("If the new profiles still do not show up on the printer, use the")
+            info("'Reboot the printer' option in the menu (or --reboot).")
+            return True
+        warn(f"{self.label}: app stack restart not available; reboot the printer instead.")
+        return False
 
     def reboot(self, wait=True):
         info(f"{self.label}: rebooting so the new profiles show up ...")
@@ -680,7 +700,7 @@ def merge_entries(db, incoming, profile):
     return added, skipped
 
 
-def install_to_printer(args, dry_run=False, reboot=True):
+def install_to_printer(args, dry_run=False, reboot=False):
     p = prompt_connection(args)
     try:
         info(f"Connected: {p.label} ({p.host})")
@@ -711,7 +731,7 @@ def install_to_printer(args, dry_run=False, reboot=True):
         p.close()
 
 
-def remove_from_printer(args, dry_run=False, reboot=True):
+def remove_from_printer(args, dry_run=False, reboot=False):
     p = prompt_connection(args)
     try:
         info(f"Connected: {p.label} ({p.host})")
@@ -747,11 +767,22 @@ def remove_from_printer(args, dry_run=False, reboot=True):
         p.close()
 
 
-def remove_presets(args, dry_run=False, reboot=True):
+def remove_presets(args, dry_run=False, reboot=False):
     where = choose("Remove from where?", ["Creality Print", "Printer (K3/K2 via SSH)"])
     if where == 0:
         return install_cp(args, machine=args.machine, dry_run=dry_run, remove=True)
     return remove_from_printer(args, dry_run=dry_run, reboot=reboot)
+
+
+def reboot_printer(args):
+    p = prompt_connection(args)
+    info(f"Connected: {p.label} ({p.host})")
+    if not args.yes and not ask_yes(f"Reboot {p.label} now?", True):
+        info("Cancelled.")
+        p.close()
+        return False
+    p.reboot()
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -786,21 +817,21 @@ and the root password. Nothing is uploaded anywhere.
 # ---------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser(description="Creality filament preset installer")
-    ap.add_argument("--action", choices=["cp", "printer", "root-info", "remove"],
+    ap.add_argument("--action", choices=["cp", "printer", "root-info", "remove", "reboot"],
                     help="skip the interactive menu")
     ap.add_argument("--machine", help="printer model for CP presets, e.g. 'Creality K3'")
     ap.add_argument("--presets", help="comma-separated preset names (skips the picker)")
     ap.add_argument("--host", help="printer IP (skips the IP prompt; never prefilled)")
     ap.add_argument("--password", help="root password (skips the password prompt; never prefilled)")
     ap.add_argument("--dry-run", action="store_true", help="show what would happen, write nothing")
-    ap.add_argument("--no-reboot", action="store_true", help="restart the app stack instead of rebooting the printer")
+    ap.add_argument("--reboot", action="store_true", help="reboot the printer after writing (default: restart the app stack)")
     ap.add_argument("--yes", action="store_true", help="accept all defaults (non-interactive)")
     args = ap.parse_args()
 
     if args.dry_run:
         info("DRY RUN: no files on your PC or printer will be changed.\n")
 
-    actions = ["cp", "printer", "root-info", "remove", "exit"]
+    actions = ["cp", "printer", "root-info", "remove", "reboot", "exit"]
     while True:  # interactive mode keeps returning to the menu
         action = args.action
         if not action:
@@ -809,6 +840,7 @@ def main():
                           "Install filament presets into a printer (K3/K2 via SSH)",
                           "Show how to get root on the printer",
                           "Remove filament presets from Creality Print / Printer",
+                          "Reboot the printer (if new profiles are not showing up)",
                           "Exit"])
             action = actions[idx]
         if action == "exit":
@@ -819,9 +851,11 @@ def main():
             elif action == "cp":
                 install_cp(args, machine=args.machine, dry_run=args.dry_run)
             elif action == "remove":
-                remove_presets(args, dry_run=args.dry_run, reboot=not args.no_reboot)
+                remove_presets(args, dry_run=args.dry_run, reboot=args.reboot)
+            elif action == "reboot":
+                reboot_printer(args)
             elif action == "printer":
-                install_to_printer(args, dry_run=args.dry_run, reboot=not args.no_reboot)
+                install_to_printer(args, dry_run=args.dry_run, reboot=args.reboot)
         except SystemExit as e:
             if args.action:
                 raise
