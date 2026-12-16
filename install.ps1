@@ -18,4 +18,6 @@ New-Item -ItemType Directory -Path $run -Force | Out-Null
 Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
 Expand-Archive -Path $zip -DestinationPath $run -Force
 Set-Location (Join-Path $run 'creality-filament-presets-main')
-& $py.Source install.py
+# @(...) feeds input line by line: prompts still appear, but each answer is
+# echoed next to its prompt (piped input would otherwise be swallowed).
+@($input) | ForEach-Object { $_ } | & $py.Source install.py
