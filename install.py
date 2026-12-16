@@ -837,27 +837,28 @@ def forget_saved_printer():
 
 
 def user_machines():
-    """Machine profiles the user actually set up in Creality Print.
+    """Machine models the user selected in Creality Print's printer dialog.
 
-    Scans both the user preset folders (user\\<id>\\machine\\*.json) and the
-    active printer selection Creality Print syncs (user\\<id>\\sync_data\\sync_data.json
-    -> machines[].machine) across every installed version.
+    The printer selection is stored in <version>\\Creality.conf under "models"
+    (a list of model names with their nozzle diameters), so one model covers
+    all its nozzles. Saved user machine presets are included as a fallback.
     """
     if os.name != "nt":
         return []
     base = Path(os.environ.get("APPDATA", "")) / "Creality" / "Creality Print"
     names = []
     for d in sorted(base.glob("*")):
-        # printers active in the printer selection (written when CP restarts)
-        for p in (d / "user").glob("*/sync_data/sync_data.json"):
-            try:
-                for m in json.load(open(p, encoding="utf-8")).get("machines", []):
-                    n = m.get("machine") if isinstance(m, dict) else None
-                    if n:
-                        names.append(n)
-            except Exception:
-                pass
-        # saved user machine presets
+        conf = d / "Creality.conf"
+        try:
+            text = conf.read_text(encoding="utf-8", errors="replace")
+            data = json.loads(text[:text.rindex("}") + 1])  # trailing comments after the JSON
+            for m in data.get("models", []):
+                n = m.get("model") if isinstance(m, dict) else None
+                if n:
+                    names.append(n)
+        except Exception:
+            pass
+        # saved user machine presets (fallback for installs without Creality.conf entries)
         for p in (d / "user").glob("*/machine/*.json"):
             try:
                 n = json.load(open(p, encoding="utf-8")).get("name")
