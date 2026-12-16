@@ -77,7 +77,7 @@ PLATE_KEYS = (
 
 DB_PATH = "/mnt/UDISK/creality/userdata/box/material_database.json"
 MODEL_NAMES = {  # printerIntName -> friendly model name
-    "F039": "K3", "F008": "K2 Plus", "F018": "K1", "F012": "K1 Max", "F021": "Ender-3 V3",
+    "F039": "K3", "F008": "K2 Plus", "F012": "K2 Pro", "F021": "K2", "F018": "K1",
     "F029": "Ender-3 V3 KE", "F030": "Ender-3 V3 Plus", "F031": "K1C",
 }
 # Printer families the presets have actually been tried on. Anything else is
@@ -608,8 +608,13 @@ class Printer:
             pass
         m = re.search(r"F\d{3}", hw) or re.search(r"F\d{3}", hostname)
         model = MODEL_NAMES.get(m.group(0), "") if m else ""
-        if not model and hostname.lower().startswith("k2plus"):
-            model = "K2 Plus"
+        if not model:  # hostnames look like K2Plus-xxxx, K2Pro-xxxx, K2-xxxx, K3-xxxx
+            h = hostname.lower()
+            for prefix, name in (("k2plus", "K2 Plus"), ("k2pro", "K2 Pro"), ("k2se", "K2 SE"),
+                                 ("k2", "K2"), ("k3", "K3"), ("k1max", "K1 Max"), ("k1", "K1")):
+                if h.startswith(prefix):
+                    model = name
+                    break
         if not model and "-" in hostname:
             model = hostname.split("-")[0]
         return model or hostname or self.host
@@ -648,8 +653,8 @@ class Printer:
         return True
 
     def restart_app(self):
-        # init script name differs per model: app3_0 on the K3, app on the K2 Plus
-        rc, out = self.run("for s in /etc/init.d/app3_0 /etc/init.d/app; do test -x $s && echo $s; done", timeout=15)
+        # init script name differs per model: app3_0 on the K3, app on the K2 family
+        rc, out = self.run("ls /etc/init.d/app* 2>/dev/null | head -n 1", timeout=15)
         script = out.splitlines()[0].strip() if out.strip() else ""
         if script:
             info(f"{self.label}: restarting the app stack ({script}) ...")
@@ -806,12 +811,27 @@ def forget_saved_printer():
 
 
 def user_machines():
-    """Machine profiles the user actually set up in Creality Print (user presets)."""
+    """Machine profiles the user actually set up in Creality Print.
+
+    Scans both the user preset folders (user\\<id>\\machine\\*.json) and the
+    active printer selection Creality Print syncs (user\\<id>\\sync_data\\sync_data.json
+    -> machines[].machine) across every installed version.
+    """
     if os.name != "nt":
         return []
     base = Path(os.environ.get("APPDATA", "")) / "Creality" / "Creality Print"
     names = []
     for d in sorted(base.glob("*")):
+        # printers active in the printer selection (written when CP restarts)
+        for p in (d / "user").glob("*/sync_data/sync_data.json"):
+            try:
+                for m in json.load(open(p, encoding="utf-8")).get("machines", []):
+                    n = m.get("machine") if isinstance(m, dict) else None
+                    if n:
+                        names.append(n)
+            except Exception:
+                pass
+        # saved user machine presets
         for p in (d / "user").glob("*/machine/*.json"):
             try:
                 n = json.load(open(p, encoding="utf-8")).get("name")
@@ -857,14 +877,16 @@ def list_machines(machines):
 def choose_machine(machines):
     user_names = user_machines()
     yours = [m for m in machines if any(printer_model_name(n) == m.replace("Creality ", "").split(" 0.")[0] for n in user_names)]
-    if yours:
+    if yours:  # one entry per model+nozzle (sync_data can repeat entries)
+        ordered_yours = list(dict.fromkeys(list_machines(yours)))
         print("\nYour printers (set up in Creality Print):")
-        ordered_yours = list_machines(yours)
         for i, m in enumerate(ordered_yours, 1):
             print(f"  {i}) {machine_label(m)}")
         v = ask("Which printer model should the presets target (number, or 0 for the full list)", "1")
         if v.isdigit() and 1 <= int(v) <= len(ordered_yours):
             return ordered_yours[int(v) - 1]
+        if not (v.isdigit() and int(v) == 0):
+            return ordered_yours[0]
     ordered = list_machines(machines)
     shown = ordered[:30]
     print("\nWhich printer model should the presets target?")
