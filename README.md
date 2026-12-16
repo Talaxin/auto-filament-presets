@@ -11,7 +11,7 @@ the manufacturers' technical data sheets for a 0.4 mm nozzle.
 - **Installs the presets into Creality Print** (CP7 / CP8) as system presets, so
   they appear in the filament list and **Auto Mapping** can match your CFS spools
   instead of falling back to Hyper PLA.
-- **Removes presets** again if you change your mind.
+- **Removes presets** again from Creality Print or from the printer, if you change your mind.
 - **Installs the presets into a printer's material library** (K3, K2 Plus, ...)
   over SSH, so the touchscreen and the slicer agree on what is loaded. The
   printer is rebooted afterwards so the new profiles show up.
@@ -38,9 +38,9 @@ Then pick what you want from the menu:
 ```
 What do you want to do?
   1) Install filament presets into Creality Print (CP7/CP8)
-  2) Remove filament presets from Creality Print
-  3) Install filament presets into a printer (K3/K2 via SSH)
-  4) Show how to get root on the printer
+  2) Install filament presets into a printer (K3/K2 via SSH)
+  3) Show how to get root on the printer
+  4) Remove filament presets from Creality Print / Printer
   5) Exit
 ```
 
@@ -77,7 +77,7 @@ finishes. Install only what you own, and remove single ones later with the
 ```powershell
 python install.py --action cp --machine "Creality K3"
 python install.py --action cp --presets "Overture PLA Basic,Overture PETG"
-python install.py --action cp-remove --presets "Overture PETG"
+python install.py --action remove --presets "Overture PETG"
 python install.py --action printer --host 192.168.1.100
 python install.py --action printer --dry-run --yes   # preview only
 ```
