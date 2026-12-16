@@ -613,15 +613,17 @@ class Printer:
         return True
 
     def restart_app(self):
-        rc, out = self.run("test -x /etc/init.d/app3_0 && echo yes", timeout=15)
-        if "yes" in out:
-            info(f"{self.label}: restarting the app stack ...")
-            self.run("/etc/init.d/app3_0 restart", timeout=120)
+        # init script name differs per model: app3_0 on the K3, app on the K2 Plus
+        rc, out = self.run("for s in /etc/init.d/app3_0 /etc/init.d/app; do test -x $s && echo $s; done", timeout=15)
+        script = out.splitlines()[0].strip() if out.strip() else ""
+        if script:
+            info(f"{self.label}: restarting the app stack ({script}) ...")
+            self.run(f"{script} restart", timeout=180)
             info(f"{self.label}: app stack restarted.")
             info("If the new profiles still do not show up on the printer, use the")
             info("'Reboot the printer' option in the menu (or --reboot).")
             return True
-        warn(f"{self.label}: app stack restart not available; reboot the printer instead.")
+        warn(f"{self.label}: no app init script found; reboot the printer instead.")
         return False
 
     def reboot(self, wait=True):
