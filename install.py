@@ -145,20 +145,28 @@ def group_by_vendor(names):
 # interactive preset picker: space toggles, A all, D none, E expand, C collapse
 # ---------------------------------------------------------------------------
 def _read_key():
-    """Return a single key: ' ', 'a', 'd', 'e', 'c', 'enter' or a digit. Falls back to a line when not a terminal."""
+    """Return a key: 'up', 'down', ' ', 'a', 'd', 'e', 'c', 'enter', ...
+
+    Falls back to reading a line when stdin is not a terminal (piped tests).
+    """
     if not sys.stdin.isatty():
-        line = sys.stdin.readline()
-        if not line:
+        line = sys.stdin.readline().rstrip("\r\n")
+        if line == "":
             return "enter"
-        line = line.strip()
-        return line[:1].lower() if line else "enter"
+        if line.strip() == "":
+            return " "  # a line containing only spaces is the toggle key
+        low = line.strip().lower()
+        return {"w": "up", "s": "down"}.get(low, low[:1])
     if os.name == "nt":
         import msvcrt
         ch = msvcrt.getwch()
         if ch in ("\r", "\n"):
             return "enter"
+        if ch in ("\x00", "\xe0"):  # arrow / function keys come as a 2-byte code
+            code = msvcrt.getwch()
+            return {"H": "up", "P": "down", "K": "left", "M": "right"}.get(code, "")
         if ch == "\x1b":
-            return "\x1b"
+            return "esc"
         return ch.lower()
     import termios, tty
     fd = sys.stdin.fileno()
@@ -166,6 +174,14 @@ def _read_key():
     try:
         tty.setraw(fd)
         ch = sys.stdin.read(1)
+        if ch == "\x1b":  # escape sequences: ESC [ A/B/C/D
+            seq = ""
+            while True:
+                nxt = sys.stdin.read(1)
+                seq += nxt
+                if nxt.isalpha() or len(seq) > 4:
+                    break
+            return {"[A": "up", "[B": "down", "[C": "right", "[D": "left"}.get(seq, "esc")
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
     if ch in ("\r", "\n"):
@@ -173,21 +189,62 @@ def _read_key():
     return ch.lower()
 
 
-def _render(rows, cursor, selected, expanded, title):
-    os.system("cls" if os.name == "nt" else "clear")
-    print(title)
-    print("  SPACE toggle | A all | D none | E expand | C collapse | ENTER done\n")
+class _Screen:
+    """In-place redraw: cursor goes home and lines are overwritten, no full clear.
+
+    Only works on a real terminal; falls back to plain printing otherwise.
+    """
+
+    def __init__(self):
+        self.live = sys.stdout.isatty()
+        self.prev = []
+
+    def _fit(self, line, width):
+        line = line[:max(width - 1, 1)]
+        return line + " " * (width - len(line))
+
+    def draw(self, lines):
+        if not self.live:
+            print("\n".join(lines))
+            print()
+            return
+        try:
+            width = os.get_terminal_size().columns
+        except OSError:
+            width = 100
+        out = ["\x1b[H"]  # cursor home, no screen clear
+        for i, line in enumerate(lines):
+            old = self.prev[i] if i < len(self.prev) else None
+            if old != line:
+                out.append(self._fit(line, width) + "\r\n")
+            else:
+                out.append("\x1b[B")  # unchanged line: just move down
+        for _ in range(len(self.prev) - len(lines)):  # wipe lines that disappeared
+            out.append(self._fit("", width) + "\r\n")
+        sys.stdout.write("".join(out))
+        sys.stdout.flush()
+        self.prev = list(lines)
+
+    def done(self):
+        if self.live:
+            sys.stdout.write("\r\n")
+            sys.stdout.flush()
+
+
+def _rows_to_lines(rows, cursor, selected, expanded, title):
+    lines = [title, "  UP/DOWN move | SPACE toggle | A all | D none | E expand | C collapse | ENTER done", ""]
     for i, (kind, label, names) in enumerate(rows):
         mark = ">" if i == cursor else " "
         if kind == "vendor":
             on = sum(1 for n in names if n in selected)
             box = "[x]" if on == len(names) else ("[~]" if on else "[ ]")
             arrow = "v" if expanded[label] else ">"
-            print(f"{mark} {box} {arrow} {label} ({on}/{len(names)})")
+            lines.append(f"{mark} {box} {arrow} {label} ({on}/{len(names)})")
         else:
             box = "[x]" if label in selected else "[ ]"
             spec = FILAMENT_BY_NAME[label]
-            print(f"{mark}   {box} {label}  ({spec[1]}, {spec[5]} C nozzle / {spec[9]} C bed)")
+            lines.append(f"{mark}   {box} {label}  ({spec[1]}, {spec[5]} C nozzle / {spec[9]} C bed)")
+    return lines
 
 
 def pick_presets(title, selected=None, available=None):
@@ -201,40 +258,45 @@ def pick_presets(title, selected=None, available=None):
     expanded = {v: False for v in VENDORS}
     cursor = 0
     by_vendor = {v: names for v, names in group_by_vendor(available).items()}
-    while True:
-        rows = []
-        for v in VENDORS:
-            if v not in by_vendor:
-                continue
-            rows.append(("vendor", v, by_vendor[v]))
-            if expanded[v]:
-                for n in by_vendor[v]:
-                    rows.append(("item", n, None))
-        _render(rows, cursor, selected, expanded, title)
-        key = _read_key()
-        kind, label, names = rows[cursor]
-        if key == " ":
-            if kind == "vendor":
-                if all(n in selected for n in names):
-                    selected -= set(names)
+    screen = _Screen()
+    try:
+        while True:
+            rows = []
+            for v in VENDORS:
+                if v not in by_vendor:
+                    continue
+                rows.append(("vendor", v, by_vendor[v]))
+                if expanded[v]:
+                    for n in by_vendor[v]:
+                        rows.append(("item", n, None))
+            cursor = min(cursor, len(rows) - 1)
+            screen.draw(_rows_to_lines(rows, cursor, selected, expanded, title))
+            key = _read_key()
+            kind, label, names = rows[cursor]
+            if key == " ":
+                if kind == "vendor":
+                    if all(n in selected for n in names):
+                        selected -= set(names)
+                    else:
+                        selected |= set(names)
                 else:
-                    selected |= set(names)
-            else:
-                selected.symmetric_difference_update({label})
-        elif key == "a":
-            selected |= all_names
-        elif key == "d":
-            selected.clear()
-        elif key == "e":
-            expanded = {v: True for v in VENDORS}
-        elif key == "c":
-            expanded = {v: False for v in VENDORS}
-        elif key == "enter":
-            return selected
-        elif key in ("w", "k"):
-            cursor = (cursor - 1) % len(rows)
-        elif key in ("s", "j"):
-            cursor = (cursor + 1) % len(rows)
+                    selected.symmetric_difference_update({label})
+            elif key == "a":
+                selected |= all_names
+            elif key == "d":
+                selected.clear()
+            elif key == "e":
+                expanded = {v: True for v in VENDORS}
+            elif key == "c":
+                expanded = {v: False for v in VENDORS}
+            elif key == "enter":
+                return selected
+            elif key == "up":
+                cursor = (cursor - 1) % len(rows)
+            elif key == "down":
+                cursor = (cursor + 1) % len(rows)
+    finally:
+        screen.done()
 
 
 # ---------------------------------------------------------------------------
