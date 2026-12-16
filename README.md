@@ -26,11 +26,23 @@ The script can:
 
 ## Quick start (Windows)
 
+One-liner (downloads the latest version and starts the installer):
+
+```powershell
+irm https://raw.githubusercontent.com/Talaxin/creality-filament-presets/main/install.ps1 | iex
+```
+
+Or clone it yourself:
+
 ```powershell
 git clone https://github.com/Talaxin/creality-filament-presets
 cd creality-filament-presets
 python install.py
 ```
+
+For the Creality Print install step, run PowerShell **as Administrator**
+(or the writes to `C:\Program Files\...` will be denied). The printer (SSH)
+steps work without it.
 
 You get a menu:
 
