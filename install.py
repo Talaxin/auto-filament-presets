@@ -100,27 +100,37 @@ MACHINE_FAMILIES = [
 # ---------------------------------------------------------------------------
 # small helpers
 # ---------------------------------------------------------------------------
-def ask(prompt, default=""):
+class Cancelled(Exception):
+    """The user backed out of a prompt. Callers return to the menu."""
+
+
+def ask(prompt, default="", allow_cancel=False):
     suffix = f" [{default}]" if default else ""
+    hint = " (0 to cancel)" if allow_cancel else ""
     try:
-        v = input(f"{prompt}{suffix}: ").strip()
+        v = input(f"{prompt}{suffix}{hint}: ").strip()
     except EOFError:
         print()
         raise SystemExit("input ended")
+    if allow_cancel and v == "0":
+        raise Cancelled()
     return v or default
 
 
-def ask_password(prompt):
+def ask_password(prompt, allow_cancel=False):
+    hint = " (0 to cancel)" if allow_cancel else ""
     if sys.stdin.isatty():
         try:
             import getpass
-            pw = getpass.getpass(f"{prompt} (typing is hidden): ").strip()
+            pw = getpass.getpass(f"{prompt} (typing is hidden){hint}: ").strip()
+            if allow_cancel and pw == "0":
+                raise Cancelled()
             if pw:
                 return pw
-            return ask(prompt)
+            return ask(prompt, allow_cancel=allow_cancel)
         except Exception:
             pass
-    return ask(prompt)
+    return ask(prompt, allow_cancel=allow_cancel)
 
 
 def ask_yes(prompt, default=True):
@@ -131,15 +141,19 @@ def ask_yes(prompt, default=True):
     return v.lower() in ("y", "yes")
 
 
-def choose(prompt, options, default_index=0):
+def choose(prompt, options, default_index=0, allow_cancel=False):
     print(f"\n{prompt}")
     for i, o in enumerate(options, 1):
         print(f"  {i}) {o}")
+    if allow_cancel:
+        print("  0) Cancel / back")
     while True:
         v = ask("Choice", str(default_index + 1))
+        if allow_cancel and v == "0":
+            raise Cancelled()
         if v.isdigit() and 1 <= int(v) <= len(options):
             return int(v) - 1
-        warn(f"enter a number from 1 to {len(options)}")
+        warn(f"enter a number from 1 to {len(options)}" + (" (0 to cancel)" if allow_cancel else ""))
 
 
 def info(msg):
@@ -270,7 +284,7 @@ class _Screen:
 
 
 def _rows_to_lines(rows, cursor, selected, expanded, title):
-    lines = [title, "  UP/DOWN move | SPACE toggle | E expand | C collapse | A all | D none | ENTER done", ""]
+    lines = [title, "  UP/DOWN move | SPACE toggle | E expand | C collapse | A all | D none | ENTER done | ESC cancel", ""]
     for i, (kind, label, names) in enumerate(rows):
         mark = ">" if i == cursor else " "
         if kind == "vendor":
@@ -331,6 +345,8 @@ def pick_presets(title, selected=None, available=None):
                     expanded[label] = False
             elif key == "enter":
                 return selected
+            elif key in ("esc", "q"):
+                raise Cancelled()
             elif key == "up":
                 cursor = (cursor - 1) % len(rows)
             elif key == "down":
@@ -458,7 +474,7 @@ def install_cp(args, machine=None, dry_run=False, remove=False):
         warn("No Creality Print install found (looked for resources/profiles/Creality.json).")
         return False
     if len(roots) > 1 and not args.yes:
-        idx = choose("Which Creality Print install?", [r[0] for r in roots])
+        idx = choose("Which Creality Print install?", [r[0] for r in roots], allow_cancel=True)
         roots = [roots[idx]]
     label, profiles = roots[0]
     info(f"Using {label}: {profiles}")
@@ -754,11 +770,11 @@ def connect_with_retry(host, pw, saved=None):
             else:
                 print(f"\n{reason}\n")
             if "Cannot reach" in reason:
-                new_host = ask("Printer IP address (blank to give up)", host)
+                new_host = ask("Printer IP address (blank to give up)", host, allow_cancel=True)
                 if not new_host:
                     raise
                 host = new_host
-            pw = ask_password(f"Root password for {host} (blank to give up)")
+            pw = ask_password(f"Root password for {host} (blank to give up)", allow_cancel=True)
             if not pw:
                 raise
             if saved is not None and ask_yes(f"Update the saved password for {host}?", True):
@@ -777,20 +793,22 @@ def prompt_connection(args=None):
     if not host:
         options = [f"{d.get('label') or 'printer'} at {d['host']}" for d in saved]
         options.append("A new printer (enter IP and password)")
-        idx = choose("Which printer?", options)
+        idx = choose("Which printer?", options, allow_cancel=True)
         if idx < len(saved):
             host, pw = saved[idx]["host"], saved[idx]["password"]
             if not pw:
-                pw = ask_password(f"Root password for {host}")
+                pw = ask_password(f"Root password for {host}", allow_cancel=True)
         else:
+            host = ""
             while not host:
-                host = ask("Printer IP address")
+                host = ask("Printer IP address", allow_cancel=True)
+            pw = ""
             while not pw:
-                pw = ask_password("Root password")
+                pw = ask_password("Root password", allow_cancel=True)
             if ask_yes(f"Remember {host} so you don't have to type this next time?", True):
                 save_printer(host, pw)
     if not pw:
-        pw = ask_password("Root password")
+        pw = ask_password("Root password", allow_cancel=True)
     info(f"Connecting to {host} ...")
     printer = connect_with_retry(host, pw, saved=saved)
     for d in load_saved_printers():  # refresh the label with the model the printer reports
@@ -805,9 +823,8 @@ def forget_saved_printer():
         info("No saved printers.")
         return
     idx = choose("Which saved printer should be forgotten?",
-                 [f"{d.get('label') or 'printer'} at {d['host']}" for d in saved] + ["Cancel"])
-    if idx < len(saved):
-        forget_printer(saved[idx]["host"])
+                 [f"{d.get('label') or 'printer'} at {d['host']}" for d in saved], allow_cancel=True)
+    forget_printer(saved[idx]["host"])
 
 
 def user_machines():
@@ -882,7 +899,7 @@ def choose_machine(machines):
         print("\nYour printers (set up in Creality Print):")
         for i, m in enumerate(ordered_yours, 1):
             print(f"  {i}) {machine_label(m)}")
-        v = ask("Which printer model should the presets target (number, or 0 for the full list)", "1")
+        v = ask("Which printer model should the presets target (number, or 0 for the full list)", "1", allow_cancel=True)
         if v.isdigit() and 1 <= int(v) <= len(ordered_yours):
             return ordered_yours[int(v) - 1]
         if not (v.isdigit() and int(v) == 0):
@@ -893,12 +910,18 @@ def choose_machine(machines):
     for i, m in enumerate(shown, 1):
         print(f"  {i}) {machine_label(m)}")
     print(f"  {len(shown) + 1}) Show all {len(machines)} machines")
+    print("  0) Cancel / back")
     v = ask("Choice", "1")
+    if v == "0":
+        raise Cancelled()
     if v.isdigit() and int(v) == len(shown) + 1:
         print("\nAll machines:")
         for i, m in enumerate(ordered, 1):
             print(f"  {i}) {machine_label(m)}")
+        print("  0) Cancel / back")
         v = ask("Choice", "1")
+        if v == "0":
+            raise Cancelled()
         if v.isdigit() and 1 <= int(v) <= len(ordered):
             return ordered[int(v) - 1]
         return ordered[0]
@@ -1015,7 +1038,7 @@ def remove_from_printer(args, dry_run=False, reboot=False):
 
 
 def remove_presets(args, dry_run=False, reboot=False):
-    where = choose("Remove from where?", ["Creality Print", "Printer (K3/K2 via SSH)"])
+    where = choose("Remove from where?", ["Creality Print", "Printer (K3/K2 via SSH)"], allow_cancel=True)
     if where == 0:
         return install_cp(args, machine=args.machine, dry_run=dry_run, remove=True)
     return remove_from_printer(args, dry_run=dry_run, reboot=reboot)
@@ -1106,6 +1129,8 @@ def main():
                 forget_saved_printer()
             elif action == "printer":
                 install_to_printer(args, dry_run=args.dry_run, reboot=args.reboot)
+        except Cancelled:
+            print("\n(cancelled)\n")
         except SystemExit as e:
             if args.action:
                 raise
