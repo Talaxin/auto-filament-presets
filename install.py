@@ -2,7 +2,7 @@
 """
 Creality Filament Presets - interactive installer.
 
-Installs tuned filament presets (Overture / MarsWork / Polymaker) into:
+Installs tuned filament presets (Overture / MarsWork / Polymaker / Tecbears) into:
   1. Creality Print (CP7 / CP8) as system presets, so Auto Mapping works;
   2. A Creality printer's material database (K3, K2 Plus, ...) over SSH.
 
@@ -58,9 +58,10 @@ FILAMENTS = [
     ("Overture Easy Nylon", "PA", "Overture", 1.10, 25, 252, 252, 245, 260, 50, 15),
     ("Overture PC Professional", "PC", "Overture", 1.20, 25, 260, 260, 250, 270, 100, 15),
     ("PolyDissolve S1", "PVA", "Polymaker", 1.23, 55, 220, 220, 215, 225, 45, 8),
+    ("Tecbears PLA", "PLA", "Tecbears", 1.24, 18, 205, 210, 190, 240, 55, 15),
 ]
 FILAMENT_BY_NAME = {f[0]: f for f in FILAMENTS}
-VENDORS = ["Overture", "MarsWork", "Polymaker"]
+VENDORS = ["Overture", "MarsWork", "Polymaker", "Tecbears"]
 # extra keys for special filaments
 EXTRA = {
     "PolyDissolve S1": {"filament_soluble": "1", "filament_is_support": "1"},
