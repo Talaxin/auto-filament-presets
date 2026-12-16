@@ -10,13 +10,11 @@ Installs tuned filament presets (Overture / MarsWork / PolyDissolve S1) into:
 
 Run with no arguments for the interactive menu, or see --help for flags.
 
-Tested on Windows with Creality Print 8 (K3 + K2 Plus). CP7 support is
-best-effort: the script detects what is installed and tells you what it finds.
+Tested on Windows with Creality Print 8 (K3 + K2 Plus).
 """
 
 import argparse
 import copy
-import hashlib
 import json
 import os
 import re
@@ -24,7 +22,6 @@ import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -64,6 +61,8 @@ FILAMENTS = [
     ("Overture PC Professional", "PC", "Overture", 1.20, 25, 260, 260, 250, 270, 100, 15),
     ("PolyDissolve S1", "PVA", "Polymaker", 1.23, 55, 220, 220, 215, 225, 45, 8),
 ]
+FILAMENT_BY_NAME = {f[0]: f for f in FILAMENTS}
+VENDORS = ["Overture", "MarsWork", "Polymaker"]
 # extra keys for special filaments
 EXTRA = {
     "PolyDissolve S1": {"filament_soluble": "1", "filament_is_support": "1"},
@@ -77,11 +76,11 @@ PLATE_KEYS = (
     "customized_plate_temp_initial_layer",
 )
 
-PRINTER_DEFAULTS = {
-    "K3": {"host": "192.168.1.100", "password": "CHANGEME"},
-    "K2": {"host": "192.168.1.100", "password": "CHANGEME"},
-}
 DB_PATH = "/mnt/UDISK/creality/userdata/box/material_database.json"
+MODEL_NAMES = {  # printerIntName -> friendly model name
+    "F039": "K3", "F008": "K2 Plus", "F018": "K1", "F012": "K1 Max", "F021": "Ender-3 V3",
+    "F029": "Ender-3 V3 KE", "F030": "Ender-3 V3 Plus", "F031": "K1C",
+}
 
 # ---------------------------------------------------------------------------
 # small helpers
@@ -97,7 +96,6 @@ def ask(prompt, default=""):
 
 
 def ask_password(prompt):
-    """Ask for a password; hides typing when attached to a real console."""
     if sys.stdin.isatty():
         try:
             import getpass
@@ -138,11 +136,106 @@ def die(msg, code=1):
     sys.exit(code)
 
 
+def group_by_vendor(names):
+    g = defaultdict(list)
+    for n in names:
+        g[FILAMENT_BY_NAME[n][2]].append(n)
+    return g
+
+
+# ---------------------------------------------------------------------------
+# interactive preset picker: space toggles, A all, D none, E expand, C collapse
+# ---------------------------------------------------------------------------
+def _read_key():
+    """Return a single key: ' ', 'a', 'd', 'e', 'c', 'enter' or a digit. Falls back to a line when not a terminal."""
+    if not sys.stdin.isatty():
+        line = sys.stdin.readline()
+        if not line:
+            return "enter"
+        line = line.strip()
+        return line[:1].lower() if line else "enter"
+    if os.name == "nt":
+        import msvcrt
+        ch = msvcrt.getwch()
+        if ch in ("\r", "\n"):
+            return "enter"
+        if ch == "\x1b":
+            return "\x1b"
+        return ch.lower()
+    import termios, tty
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    try:
+        tty.setraw(fd)
+        ch = sys.stdin.read(1)
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+    if ch in ("\r", "\n"):
+        return "enter"
+    return ch.lower()
+
+
+def _render(rows, cursor, selected, expanded, title):
+    os.system("cls" if os.name == "nt" else "clear")
+    print(title)
+    print("  SPACE toggle | A all | D none | E expand | C collapse | ENTER done\n")
+    for i, (kind, label, names) in enumerate(rows):
+        mark = ">" if i == cursor else " "
+        if kind == "vendor":
+            on = sum(1 for n in names if n in selected)
+            box = "[x]" if on == len(names) else ("[~]" if on else "[ ]")
+            arrow = "v" if expanded[label] else ">"
+            print(f"{mark} {box} {arrow} {label} ({on}/{len(names)})")
+        else:
+            box = "[x]" if label in selected else "[ ]"
+            spec = FILAMENT_BY_NAME[label]
+            print(f"{mark}   {box} {label}  ({spec[1]}, {spec[5]} C nozzle / {spec[9]} C bed)")
+
+
+def pick_presets(title, selected=None):
+    """Let the user pick which presets to install. Returns a set of names."""
+    selected = set(selected) if selected is not None else {f[0] for f in FILAMENTS}
+    expanded = {v: False for v in VENDORS}
+    cursor = 0
+    by_vendor = group_by_vendor([f[0] for f in FILAMENTS])
+    while True:
+        rows = []
+        for v in VENDORS:
+            rows.append(("vendor", v, by_vendor[v]))
+            if expanded[v]:
+                for n in by_vendor[v]:
+                    rows.append(("item", n, None))
+        _render(rows, cursor, selected, expanded, title)
+        key = _read_key()
+        kind, label, names = rows[cursor]
+        if key == " ":
+            if kind == "vendor":
+                if all(n in selected for n in names):
+                    selected -= set(names)
+                else:
+                    selected |= set(names)
+            else:
+                selected.symmetric_difference_update({label})
+        elif key == "a":
+            selected |= {f[0] for f in FILAMENTS}
+        elif key == "d":
+            selected.clear()
+        elif key == "e":
+            expanded = {v: True for v in VENDORS}
+        elif key == "c":
+            expanded = {v: False for v in VENDORS}
+        elif key == "enter":
+            return selected
+        elif key in ("w", "k"):
+            cursor = (cursor - 1) % len(rows)
+        elif key in ("s", "j"):
+            cursor = (cursor + 1) % len(rows)
+
+
 # ---------------------------------------------------------------------------
 # Creality Print (CP7 / CP8) preset install
 # ---------------------------------------------------------------------------
 def cp_install_roots():
-    """Return a list of (label, profiles_dir) for installed Creality Print versions."""
     roots = []
     if os.name == "nt":
         bases = [Path(r"C:\Program Files\Creality"), Path(r"C:\Program Files (x86)\Creality")]
@@ -154,7 +247,6 @@ def cp_install_roots():
                 if (prof / "Creality.json").is_file():
                     roots.append((d.name, prof))
     else:
-        # Linux / macOS install locations (CP8 is Windows-only at the time of writing)
         for cand in ["/Applications/Creality Print.app/Contents/Resources/profiles",
                      Path.home() / "Applications" / "Creality Print" / "profiles"]:
             p = Path(cand)
@@ -163,15 +255,16 @@ def cp_install_roots():
     return roots
 
 
-def appdata_system_dir(profiles_dir):
-    """Best-effort guess of the live %APPDATA% system copy (Windows)."""
+def appdata_system_dirs():
     if os.name != "nt":
-        return None
+        return []
     base = Path(os.environ.get("APPDATA", "")) / "Creality" / "Creality Print"
+    out = []
     for d in sorted(base.glob("*")):
         sysdir = d / "system"
         if (sysdir / "Creality.json").is_file():
-            yield sysdir
+            out.append(sysdir)
+    return out
 
 
 def _as_list(value, like):
@@ -182,17 +275,14 @@ def _as_list(value, like):
 
 
 def find_base(vendor_filament_dir, machine, material):
-    """Find the best base preset file for machine + material. Returns file stem or None."""
-    files = [p.stem for p in vendor_filament_dir.glob("*.json")]
     candidates = []
-    for f in files:
+    for p in vendor_filament_dir.glob("*.json"):
+        f = p.stem
         if "@" not in f:
             continue
         stem, suffix = f.split("@", 1)
-        if machine.lower() not in suffix.lower():
-            continue
-        candidates.append(f)
-    # prefer type match
+        if machine.lower() in suffix.lower():
+            candidates.append(f)
     type_tokens = {
         "PLA": ["PLA"], "PETG": ["PETG"], "TPU": ["TPU 95A", "TPU"], "ABS": ["ABS"],
         "ASA": ["ASA"], "PA": ["PA"], "PC": ["PC"], "PVA": ["PVA"],
@@ -208,8 +298,7 @@ def find_base(vendor_filament_dir, machine, material):
 
 
 def make_preset(name, base_stem, base_json, machine):
-    spec = next(f for f in FILAMENTS if f[0] == name)
-    _, material, vendor, density, cost, nozzle, first, lo, hi, bed, flow = spec
+    _, material, vendor, density, cost, nozzle, first, lo, hi, bed, flow = FILAMENT_BY_NAME[name]
     p = {
         "type": "filament",
         "name": name,
@@ -236,23 +325,27 @@ def make_preset(name, base_stem, base_json, machine):
     return p
 
 
-def register_in_vendor(vendor_json, names):
+def register_in_vendor(vendor_json, names, remove=False):
     j = json.load(open(vendor_json, encoding="utf-8"))
     fl = j.setdefault("filament_list", [])
-    existing = {e["name"] for e in fl}
-    added = 0
+    existing = {e["name"]: e for e in fl}
+    changed = 0
     for n in names:
-        if n not in existing:
+        if remove:
+            if n in existing:
+                fl.remove(existing[n])
+                changed += 1
+        elif n not in existing:
             fl.append({"name": n, "sub_path": "filament/" + n + ".json"})
-            added += 1
-    if added:
+            changed += 1
+    if changed:
         shutil.copy2(vendor_json, str(vendor_json) + ".bak-presets")
         with open(vendor_json, "w", encoding="utf-8") as f:
             json.dump(j, f, indent=4)
-    return added, len(fl)
+    return changed, len(fl)
 
 
-def install_cp(args, machine=None, dry_run=False):
+def install_cp(args, machine=None, dry_run=False, remove=False):
     roots = cp_install_roots()
     if not roots:
         warn("No Creality Print install found (looked for resources/profiles/Creality.json).")
@@ -262,21 +355,17 @@ def install_cp(args, machine=None, dry_run=False):
         roots = [roots[idx]]
     label, profiles = roots[0]
     info(f"Using {label}: {profiles}")
-    vendor = profiles / "Creality"
-    vf = vendor / "filament"
+    vf = profiles / "Creality" / "filament"
     if not vf.is_dir():
         warn(f"{vf} not found - is this a Creality Print install?")
         return False
 
-    # machine selection
     machines = []
     cj = json.load(open(profiles / "Creality.json", encoding="utf-8"))
     for m in cj.get("machine_list", []):
         nm = m.get("name") if isinstance(m, dict) else m
         if nm:
             machines.append(nm)
-    if machine and machine not in machines:
-        warn(f"machine {machine!r} is not in Creality.json machine_list; using it anyway")
     if not machine:
         if args.yes:
             machine = "Creality K3" if "Creality K3" in machines else (machines[0] if machines else "Creality K3")
@@ -286,44 +375,68 @@ def install_cp(args, machine=None, dry_run=False):
             machine = pref[idx]
     info(f"Target machine: {machine}")
 
+    if args.presets:
+        wanted = set(args.presets.split(","))
+    elif args.yes:
+        wanted = {f[0] for f in FILAMENTS}
+    else:
+        title = "Remove presets" if remove else "Select presets to install"
+        wanted = pick_presets(title, selected=None if not remove else set())
+
+    if remove:
+        removed = []
+        for n in sorted(wanted):
+            p = vf / (n + ".json")
+            if p.is_file():
+                if not dry_run:
+                    p.unlink()
+                removed.append(n)
+        if dry_run:
+            info(f"[dry-run] would remove {len(removed)} presets: {sorted(removed)}")
+            return True
+        changed, total = register_in_vendor(profiles / "Creality.json", wanted, remove=True)
+        for sysdir in appdata_system_dirs():
+            for n in wanted:
+                p = sysdir / "Creality" / "filament" / (n + ".json")
+                if p.is_file():
+                    p.unlink()
+            register_in_vendor(sysdir / "Creality.json", wanted, remove=True)
+        info(f"Removed {len(removed)} preset files; unregistered {changed} entries (total {total}).")
+        info("Restart Creality Print to apply.")
+        return True
+
     written, skipped = [], []
-    for f in FILAMENTS:
-        name = f[0]
-        base_stem = find_base(vf, machine, f[1])
+    for name in [f[0] for f in FILAMENTS if f[0] in wanted]:
+        material = FILAMENT_BY_NAME[name][1]
+        base_stem = find_base(vf, machine, material)
         if not base_stem:
             skipped.append((name, "no matching base profile"))
             continue
         base_json = json.load(open(vf / (base_stem + ".json"), encoding="utf-8"))
         preset = make_preset(name, base_stem, base_json, machine)
-        if dry_run:
-            written.append(name)
-            continue
-        try:
-            with open(vf / (name + ".json"), "w", encoding="utf-8") as fh:
-                json.dump(preset, fh, indent=4)
-        except PermissionError:
-            die(f"Permission denied writing to {vf}.\n"
-                "On Windows, run PowerShell as Administrator and try again.")
+        if not dry_run:
+            try:
+                with open(vf / (name + ".json"), "w", encoding="utf-8") as fh:
+                    json.dump(preset, fh, indent=4)
+            except PermissionError:
+                die(f"Permission denied writing to {vf}.\n"
+                    "On Windows, run PowerShell as Administrator and try again.")
         written.append(name)
 
     if dry_run:
-        info(f"[dry-run] would write {len(written)} presets; skipped: {skipped}")
+        info(f"[dry-run] would write {len(written)} presets: {written}; skipped: {skipped}")
         return True
 
     added, total = register_in_vendor(profiles / "Creality.json", written)
     info(f"Wrote {len(written)} preset files; registered {added} new entries in Creality.json (total {total}).")
     if skipped:
         warn(f"Skipped: {skipped}")
-
-    # mirror into the live appdata copy so it works without a version bump
-    for sysdir in appdata_system_dir(profiles):
-        dst_f = sysdir / "Creality" / "filament"
-        if not dst_f.is_dir():
+    for sysdir in appdata_system_dirs():
+        dst = sysdir / "Creality" / "filament"
+        if not dst.is_dir():
             continue
         for n in written:
-            src = vf / (n + ".json")
-            if src.is_file():
-                shutil.copy2(src, dst_f / (n + ".json"))
+            shutil.copy2(vf / (n + ".json"), dst / (n + ".json"))
         a, t = register_in_vendor(sysdir / "Creality.json", written)
         info(f"Mirrored to live copy {sysdir}: +{a} entries (total {t}).")
     info("Done. Restart Creality Print, then use Auto Mapping.")
@@ -347,21 +460,40 @@ def get_paramiko():
 
 
 class Printer:
-    def __init__(self, host, password, label="printer", user="root", port=22, timeout=15):
+    def __init__(self, host, password, user="root", port=22, timeout=15):
         paramiko = get_paramiko()
         if paramiko is None:
             die("paramiko is required.")
-        self.label, self.host = label, host
+        self.host = host
         self.cli = paramiko.SSHClient()
         self.cli.set_missing_host_key_policy(paramiko.AutoAddPolicy())
         self.cli.connect(host, port=port, username=user, password=password, timeout=timeout)
+        self.label = self.detect_label()
 
     def run(self, cmd, timeout=120):
         i, o, e = self.cli.exec_command(cmd, timeout=timeout)
         out = o.read().decode("utf-8", "replace")
         err = e.read().decode("utf-8", "replace")
-        rc = o.channel.recv_exit_status()
-        return rc, (out + err).rstrip()
+        return o.channel.recv_exit_status(), (out + err).rstrip()
+
+    def detect_label(self):
+        """Ask the printer itself what it is. Never trusted from an argument."""
+        rc, out = self.run("hostname; cat /mnt/UDISK/creality/userdata/config/system_version.json 2>/dev/null", timeout=30)
+        hw = ""
+        hostname = out.splitlines()[0] if out else ""
+        try:
+            start = out.index("{")
+            j = json.loads(out[start:out.rindex("}") + 1])
+            hw = j.get("hw_version", "")
+        except Exception:
+            pass
+        m = re.search(r"F\d{3}", hw) or re.search(r"F\d{3}", hostname)
+        model = MODEL_NAMES.get(m.group(0), "") if m else ""
+        if not model and hostname.lower().startswith("k2plus"):
+            model = "K2 Plus"
+        if not model and "-" in hostname:
+            model = hostname.split("-")[0]
+        return model or hostname or self.host
 
     def read_db(self):
         rc, out = self.run(f"cat {DB_PATH}", timeout=180)
@@ -369,19 +501,18 @@ class Printer:
             die(f"{self.label}: could not read {DB_PATH}: {out}")
         return json.loads(out)
 
-    def write_db(self, db, dry_run=False):
+    def write_db(self, db, dry_run=False, reboot=True):
         text = json.dumps(db, ensure_ascii=False)
         if dry_run:
             info(f"[dry-run] {self.label}: would write {len(db['result']['list'])} entries ({len(text)} bytes)")
             return True
         ts = time.strftime("%Y%m%d-%H%M%S")
-        rc, out = self.run(f"cp {DB_PATH} {DB_PATH}.bak-presetsync-{ts} && ls -la {DB_PATH}.bak-presetsync-{ts}")
-        info(f"{self.label}: backup -> {out.splitlines()[-1] if out else '?'}")
-        # sanity: the backup must exist before we touch the live file
+        rc, out = self.run(f"cp {DB_PATH} {DB_PATH}.bak-presetsync-{ts}")
         rc2, _ = self.run(f"test -s {DB_PATH}.bak-presetsync-{ts} && echo ok")
         if rc2 != 0:
             die(f"{self.label}: backup failed, refusing to write")
-        i, o, e = self.cli.exec_command(f"cat > /tmp/mdb.new", timeout=180)
+        info(f"{self.label}: backed up to {DB_PATH}.bak-presetsync-{ts}")
+        i, o, e = self.cli.exec_command("cat > /tmp/mdb.new", timeout=180)
         o.channel.sendall(text.encode("utf-8"))
         o.channel.shutdown_write()
         rc, out = self.run("python3 -c \"import json;d=json.load(open('/tmp/mdb.new'));print('valid, count =', d['result']['count'])\"")
@@ -390,30 +521,57 @@ class Printer:
             die(f"{self.label}: generated database is not valid JSON, aborting")
         rc, out = self.run(f"mv /tmp/mdb.new {DB_PATH} && chmod 644 {DB_PATH} && echo installed")
         info(f"{self.label}: {out}")
-        # restart the app stack if present so it reloads the db
+        self.run("sync", timeout=30)
+        if reboot:
+            self.reboot()
+        else:
+            self.restart_app()
+        return True
+
+    def restart_app(self):
         rc, out = self.run("test -x /etc/init.d/app3_0 && echo yes", timeout=15)
         if "yes" in out:
-            info(f"{self.label}: restarting app3_0 ...")
+            info(f"{self.label}: restarting the app stack ...")
             self.run("/etc/init.d/app3_0 restart", timeout=120)
             info(f"{self.label}: app stack restarted")
-        return True
+
+    def reboot(self, wait=True):
+        info(f"{self.label}: rebooting so the new profiles show up ...")
+        try:
+            self.cli.exec_command("reboot", timeout=10)
+        except Exception:
+            pass
+        self.cli.close()
+        if not wait:
+            return
+        time.sleep(25)
+        for _ in range(24):
+            try:
+                s = socket.create_connection((self.host, 22), timeout=5)
+                s.close()
+                info(f"{self.label}: back online.")
+                return
+            except OSError:
+                time.sleep(10)
+        warn(f"{self.label}: did not come back within ~5 minutes; check the printer.")
 
     def close(self):
         self.cli.close()
 
 
-def connect_from_args(args, which="primary"):
-    if which == "primary":
-        host, pw, label = args.host, args.password, args.printer
-    else:
-        host, pw, label = args.host2, args.password2, args.printer2
-    if not host:
-        host = ask("Printer IP (e.g. 192.168.1.100)")
-        label = label or "printer"
-    if not pw:
+def prompt_connection(args=None):
+    """Ask for IP + password with no prefilled values, connect, and let the printer say what it is.
+
+    --host / --password skip the prompts (for scripting); nothing is ever prefilled.
+    """
+    host = getattr(args, "host", None) or ""
+    while not host:
+        host = ask("Printer IP address")
+    pw = getattr(args, "password", None) or ""
+    while not pw:
         pw = ask_password("Root password")
-    info(f"Connecting to {label} at {host} ...")
-    return Printer(host, pw, label=label or host)
+    info(f"Connecting to {host} ...")
+    return Printer(host, pw)
 
 
 def target_profile(db):
@@ -455,12 +613,21 @@ def merge_entries(db, incoming, profile):
     return added, skipped
 
 
-def install_to_printer(args, dry_run=False):
-    p = connect_from_args(args)
+def install_to_printer(args, dry_run=False, reboot=True):
+    p = prompt_connection(args)
     try:
+        info(f"Connected: {p.label} ({p.host})")
         db = p.read_db()
         info(f"{p.label}: {len(db['result']['list'])} material entries")
         entries = json.load(open(ENTRIES_FILE, encoding="utf-8"))
+        if args.presets:
+            wanted = set(args.presets.split(","))
+            entries = [e for e in entries if e["base"].get("name") in wanted]
+        elif not args.yes:
+            present = {x["base"].get("name") for x in db["result"]["list"]}
+            title = "Select presets to install on the printer"
+            picked = pick_presets(title)
+            entries = [e for e in entries if e["base"].get("name") in picked]
         profile = target_profile(db)
         added, skipped = merge_entries(db, entries, profile)
         info(f"To add: {len(added)} | already present: {len(skipped)}")
@@ -472,14 +639,15 @@ def install_to_printer(args, dry_run=False):
         if not args.yes and not dry_run and not ask_yes("Write these entries to the printer?", True):
             info("Cancelled.")
             return False
-        return p.write_db(db, dry_run=dry_run)
+        return p.write_db(db, dry_run=dry_run, reboot=reboot)
     finally:
         p.close()
 
 
 def sync_printers(args, dry_run=False):
-    a = connect_from_args(args, "primary")
-    b = connect_from_args(args, "secondary")
+    a = prompt_connection(args)
+    info("Connected. Now the second printer:")
+    b = prompt_connection(args)
     try:
         da, dbb = a.read_db(), b.read_db()
         na = {x["base"].get("name") for x in da["result"]["list"]}
@@ -497,34 +665,33 @@ def sync_printers(args, dry_run=False):
             info("\nBoth printers already share the same material library.")
             return True
         if args.yes or ask_yes("\nCopy all of these to the other printer (both directions)?", True):
-            # b -> a
             by_name = defaultdict(list)
             for x in dbb["result"]["list"]:
                 by_name[x["base"].get("name")].append(x)
-            incoming = [by_name[n][0] for n in only_b]
-            added_b2a, _ = merge_entries(da, incoming, target_profile(da))
-            # a -> b
+            added_b2a, _ = merge_entries(da, [by_name[n][0] for n in only_b], target_profile(da))
             by_name = defaultdict(list)
             for x in da["result"]["list"]:
                 by_name[x["base"].get("name")].append(x)
-            incoming = [by_name[n][0] for n in only_a]
-            added_a2b, _ = merge_entries(dbb, incoming, target_profile(dbb))
+            added_a2b, _ = merge_entries(dbb, [by_name[n][0] for n in only_a], target_profile(dbb))
             info(f"\n{a.label} <- {b.label}: {len(added_b2a)} entries")
             info(f"{b.label} <- {a.label}: {len(added_a2b)} entries")
-            if added_b2a:
-                a.write_db(da, dry_run=dry_run)
+            # reboot one at a time: b first, then a
             if added_a2b:
                 b.write_db(dbb, dry_run=dry_run)
+            if added_b2a:
+                a.write_db(da, dry_run=dry_run)
             if dry_run:
                 info("\n[dry-run] Sync plan shown above; nothing was written.")
             else:
-                info("\nSync complete. The printers' app stacks were restarted to reload the database.")
+                info("\nSync complete. Both printers were rebooted to reload the database.")
             return True
         info("Cancelled.")
         return False
     finally:
-        a.close()
-        b.close()
+        try:
+            a.close()
+        except Exception:
+            pass
 
 
 # ---------------------------------------------------------------------------
@@ -540,14 +707,11 @@ These printers run Linux (Buildroot-ish) with a Dropbear SSH server.
 2. From a PC on the same network:
        ssh root@<printer-ip>
    (Windows 10/11: just use the ssh command in PowerShell.)
-3. Default credentials seen in the field:
-       K3 (F039):     root / CHANGEME
-       K2 Plus (F008): root / CHANGEME
-   The password may differ by firmware/model - if it is rejected, check
-   Creality's community forum / wiki for your exact model and firmware.
+3. You will be asked for the root password. Defaults differ by model and
+   firmware and are not printed by this script - check the Creality
+   community wiki/forum for your exact model if you do not know it.
 4. If SSH is refused, it may be disabled in the printer settings
    (Settings -> System / General -> SSH or "Local network access").
-   Enable it there, or search the Creality community wiki for your model.
 5. IMPORTANT: change the password once you are in:  passwd
    and treat root access with care - a broken system file can brick the
    printer. This script always backs up files before writing.
@@ -562,33 +726,32 @@ and the root password. Nothing is uploaded anywhere.
 # ---------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser(description="Creality filament preset installer")
-    ap.add_argument("--action", choices=["cp", "printer", "sync", "root-info"], help="skip the interactive menu")
+    ap.add_argument("--action", choices=["cp", "cp-remove", "printer", "sync", "root-info"],
+                    help="skip the interactive menu")
     ap.add_argument("--machine", help="printer model for CP presets, e.g. 'Creality K3'")
-    ap.add_argument("--printer", default="K3", help="printer label: K3, K2 or a custom name")
-    ap.add_argument("--host", help="printer IP (or default for --printer)")
-    ap.add_argument("--password", help="root password")
-    ap.add_argument("--printer2", default="K2", help="second printer label for --action sync")
-    ap.add_argument("--host2", help="second printer IP")
-    ap.add_argument("--password2", help="second printer root password")
+    ap.add_argument("--presets", help="comma-separated preset names (skips the picker)")
+    ap.add_argument("--host", help="printer IP (skips the IP prompt; never prefilled)")
+    ap.add_argument("--password", help="root password (skips the password prompt; never prefilled)")
     ap.add_argument("--dry-run", action="store_true", help="show what would happen, write nothing")
+    ap.add_argument("--no-reboot", action="store_true", help="restart the app stack instead of rebooting the printer")
     ap.add_argument("--yes", action="store_true", help="accept all defaults (non-interactive)")
     args = ap.parse_args()
 
     if args.dry_run:
         info("DRY RUN: no files on your PC or printer will be changed.\n")
 
-    actions = ["cp", "printer", "sync", "root-info", "exit"]
+    actions = ["cp", "cp-remove", "printer", "sync", "root-info", "exit"]
     while True:  # interactive mode keeps returning to the menu
         action = args.action
         if not action:
             idx = choose("What do you want to do?",
                          ["Install filament presets into Creality Print (CP7/CP8)",
+                          "Remove filament presets from Creality Print",
                           "Install filament presets into a printer (K3/K2 via SSH)",
                           "Sync material libraries between two printers",
                           "Show how to get root on the printer",
                           "Exit"])
             action = actions[idx]
-
         if action == "exit":
             return
         try:
@@ -596,12 +759,13 @@ def main():
                 print(ROOT_TEXT)
             elif action == "cp":
                 install_cp(args, machine=args.machine, dry_run=args.dry_run)
+            elif action == "cp-remove":
+                install_cp(args, machine=args.machine, dry_run=args.dry_run, remove=True)
             elif action == "printer":
-                install_to_printer(args, dry_run=args.dry_run)
+                install_to_printer(args, dry_run=args.dry_run, reboot=not args.no_reboot)
             elif action == "sync":
                 sync_printers(args, dry_run=args.dry_run)
         except SystemExit as e:
-            # a die() inside one action should not kill the whole session
             if args.action:
                 raise
             if e.code:
