@@ -493,7 +493,7 @@ def install_cp(args, machine=None, dry_run=False, remove=False):
         if args.yes:
             machine = "Creality K3" if "Creality K3" in machines else (machines[0] if machines else "Creality K3")
         else:
-            machine = choose_machine(machines)
+            machine = choose_machine(machines, version=label.replace("Creality Print ", "").strip())
     # a model covers every nozzle variant it has (selecting K2 Plus applies to 0.2/0.4/0.6/0.8)
     compat = [m for m in machines if m == machine or m.startswith(machine + " 0.")]
     if not compat:
@@ -836,18 +836,18 @@ def forget_saved_printer():
     forget_printer(saved[idx]["host"])
 
 
-def user_machines():
+def user_machines(version=None):
     """Machine models the user selected in Creality Print's printer dialog.
 
     The printer selection is stored in <version>\\Creality.conf under "models"
     (a list of model names with their nozzle diameters), so one model covers
-    all its nozzles. Saved user machine presets are included as a fallback.
+    all its nozzles. version limits the scan to one install (e.g. '7.3').
     """
     if os.name != "nt":
         return []
     base = Path(os.environ.get("APPDATA", "")) / "Creality" / "Creality Print"
     names = []
-    for d in sorted(base.glob("*")):
+    for d in sorted(base.glob(version or "*")):
         conf = d / "Creality.conf"
         try:
             text = conf.read_text(encoding="utf-8", errors="replace")
@@ -858,14 +858,6 @@ def user_machines():
                     names.append(n)
         except Exception:
             pass
-        # saved user machine presets (fallback for installs without Creality.conf entries)
-        for p in (d / "user").glob("*/machine/*.json"):
-            try:
-                n = json.load(open(p, encoding="utf-8")).get("name")
-            except Exception:
-                n = None
-            if n:
-                names.append(n)
     return names
 
 
@@ -901,10 +893,10 @@ def list_machines(machines):
     return sorted(machines, key=family_key)
 
 
-def choose_machine(machines):
+def choose_machine(machines, version=None):
     """Pick a printer model. Nozzle variants are never offered: one model covers all its nozzles."""
     models = list(dict.fromkeys(re.sub(r" 0\.\d nozzle$", "", m) for m in machines))
-    user_names = user_machines()
+    user_names = user_machines(version)
     yours = [m for m in models if any(printer_model_name(n) == m.replace("Creality ", "") for n in user_names)]
     if yours:  # one entry per model (sync_data can repeat entries)
         ordered_yours = list(dict.fromkeys(list_machines(yours)))
