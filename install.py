@@ -667,19 +667,96 @@ class Printer:
         self.cli.close()
 
 
-def prompt_connection(args=None):
-    """Ask for IP + password with no prefilled values, connect, and let the printer say what it is.
+def config_path():
+    if os.name == "nt":
+        base = Path(os.environ.get("APPDATA", "")) / "creality-filament-presets"
+    else:
+        base = Path.home() / ".config" / "creality-filament-presets"
+    return base / "printers.json"
 
-    --host / --password skip the prompts (for scripting); nothing is ever prefilled.
+
+def load_saved_printers():
+    p = config_path()
+    if not p.is_file():
+        return []
+    try:
+        data = json.load(open(p, encoding="utf-8"))
+    except Exception:
+        warn(f"could not read {p}; ignoring saved printers")
+        return []
+    return [d for d in data.get("printers", []) if d.get("host") and d.get("password")]
+
+
+def save_printer(host, password, label=""):
+    saved = [d for d in load_saved_printers() if d["host"] != host]
+    saved.append({"host": host, "password": password, "label": label})
+    p = config_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump({"printers": saved}, f, indent=2)
+    try:  # the file holds a root password: keep it private to the user
+        if os.name != "nt":
+            os.chmod(p, 0o600)
+        else:
+            subprocess.run(["icacls", str(p), "/inheritance:r",
+                            "/grant:r", f"{os.environ.get('USERNAME')}:F"],
+                           capture_output=True)
+    except Exception:
+        pass
+    info(f"Saved {host} to {p} (kept for next time).")
+
+
+def forget_printer(host):
+    saved = [d for d in load_saved_printers() if d["host"] != host]
+    p = config_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump({"printers": saved}, f, indent=2)
+    info(f"Forgot {host}.")
+
+
+def prompt_connection(args=None):
+    """Connect to a printer.
+
+    Saved printers are offered as choices (IP + password were stored the first
+    time). --host / --password skip the prompts entirely (for scripting).
     """
     host = getattr(args, "host", None) or ""
-    while not host:
-        host = ask("Printer IP address")
     pw = getattr(args, "password", None) or ""
-    while not pw:
+    if not host:
+        saved = load_saved_printers()
+        options = [f"{d.get('label') or 'printer'} at {d['host']}" for d in saved]
+        options.append("A new printer (enter IP and password)")
+        if saved:
+            idx = choose("Which printer?", options)
+            if idx < len(saved):
+                host, pw = saved[idx]["host"], saved[idx]["password"]
+        if not host:
+            while not host:
+                host = ask("Printer IP address")
+            while not pw:
+                pw = ask_password("Root password")
+            if ask_yes(f"Remember {host} so you don't have to type this next time?", True):
+                save_printer(host, pw)
+    if not pw:
         pw = ask_password("Root password")
     info(f"Connecting to {host} ...")
-    return Printer(host, pw)
+    printer = Printer(host, pw)
+    for d in load_saved_printers():  # refresh the label with the model the printer reports
+        if d["host"] == host and d.get("label") != printer.label:
+            save_printer(host, d["password"], printer.label)
+    return printer
+
+
+def forget_saved_printer():
+    saved = load_saved_printers()
+    if not saved:
+        info("No saved printers.")
+        return
+    idx = choose("Which saved printer should be forgotten?",
+                 [f"{d.get('label') or 'printer'} at {d['host']}" for d in saved] + ["Cancel"])
+    if idx < len(saved):
+        forget_printer(saved[idx]["host"])
 
 
 def user_machines():
@@ -929,7 +1006,7 @@ def main():
     if args.dry_run:
         info("DRY RUN: no files on your PC or printer will be changed.\n")
 
-    actions = ["cp", "printer", "root-info", "remove", "reboot", "exit"]
+    actions = ["cp", "printer", "root-info", "remove", "reboot", "forget", "exit"]
     while True:  # interactive mode keeps returning to the menu
         action = args.action
         if not action:
@@ -939,6 +1016,7 @@ def main():
                           "Show how to get root on the printer",
                           "Remove filament presets from Creality Print / Printer",
                           "Reboot the printer (if new profiles are not showing up)",
+                          "Forget a saved printer (IP + password)",
                           "Exit"])
             action = actions[idx]
         if action == "exit":
@@ -952,6 +1030,8 @@ def main():
                 remove_presets(args, dry_run=args.dry_run, reboot=args.reboot)
             elif action == "reboot":
                 reboot_printer(args)
+            elif action == "forget":
+                forget_saved_printer()
             elif action == "printer":
                 install_to_printer(args, dry_run=args.dry_run, reboot=args.reboot)
         except SystemExit as e:
