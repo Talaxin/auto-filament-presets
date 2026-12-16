@@ -420,7 +420,7 @@ def find_base(vendor_filament_dir, machine, material):
     return candidates[0] if candidates else None
 
 
-def make_preset(name, base_stem, base_json, machine):
+def make_preset(name, base_stem, base_json, machines):
     _, material, vendor, density, cost, nozzle, first, lo, hi, bed, flow = FILAMENT_BY_NAME[name]
     p = {
         "type": "filament",
@@ -430,7 +430,7 @@ def make_preset(name, base_stem, base_json, machine):
         "inherits": base_stem,
         "filament_id": base_json.get("filament_id", "GFL99"),
         "setting_id": base_json.get("setting_id", "GFSA04"),
-        "compatible_printers": [machine],
+        "compatible_printers": list(machines),
         "nozzle_temperature": _as_list(nozzle, base_json.get("nozzle_temperature")),
         "nozzle_temperature_initial_layer": _as_list(first, base_json.get("nozzle_temperature_initial_layer")),
         "nozzle_temperature_range_low": str(lo),
@@ -494,7 +494,11 @@ def install_cp(args, machine=None, dry_run=False, remove=False):
             machine = "Creality K3" if "Creality K3" in machines else (machines[0] if machines else "Creality K3")
         else:
             machine = choose_machine(machines)
-    info(f"Target machine: {machine}")
+    # a model covers every nozzle variant it has (selecting K2 Plus applies to 0.2/0.4/0.6/0.8)
+    compat = [m for m in machines if m == machine or m.startswith(machine + " 0.")]
+    if not compat:
+        compat = [machine]
+    info(f"Target machine: {machine}" + (f" (all nozzles: {', '.join(compat)})" if len(compat) > 1 else ""))
 
     if args.presets:
         wanted = set(args.presets.split(","))
@@ -530,11 +534,16 @@ def install_cp(args, machine=None, dry_run=False, remove=False):
     for name in [f[0] for f in FILAMENTS if f[0] in wanted]:
         material = FILAMENT_BY_NAME[name][1]
         base_stem = find_base(vf, machine, material)
+        if not base_stem:  # no base for the exact model name: try any of its nozzle variants
+            for variant in compat:
+                base_stem = find_base(vf, variant, material)
+                if base_stem:
+                    break
         if not base_stem:
             skipped.append((name, "no matching base profile"))
             continue
         base_json = json.load(open(vf / (base_stem + ".json"), encoding="utf-8"))
-        preset = make_preset(name, base_stem, base_json, machine)
+        preset = make_preset(name, base_stem, base_json, compat)
         if not dry_run:
             try:
                 with open(vf / (name + ".json"), "w", encoding="utf-8") as fh:
@@ -892,9 +901,11 @@ def list_machines(machines):
 
 
 def choose_machine(machines):
+    """Pick a printer model. Nozzle variants are never offered: one model covers all its nozzles."""
+    models = list(dict.fromkeys(re.sub(r" 0\.\d nozzle$", "", m) for m in machines))
     user_names = user_machines()
-    yours = [m for m in machines if any(printer_model_name(n) == m.replace("Creality ", "").split(" 0.")[0] for n in user_names)]
-    if yours:  # one entry per model+nozzle (sync_data can repeat entries)
+    yours = [m for m in models if any(printer_model_name(n) == m.replace("Creality ", "") for n in user_names)]
+    if yours:  # one entry per model (sync_data can repeat entries)
         ordered_yours = list(dict.fromkeys(list_machines(yours)))
         print("\nYour printers (set up in Creality Print):")
         for i, m in enumerate(ordered_yours, 1):
@@ -904,12 +915,12 @@ def choose_machine(machines):
             return ordered_yours[int(v) - 1]
         if not (v.isdigit() and int(v) == 0):
             return ordered_yours[0]
-    ordered = list_machines(machines)
+    ordered = list_machines(models)
     shown = ordered[:30]
     print("\nWhich printer model should the presets target?")
     for i, m in enumerate(shown, 1):
         print(f"  {i}) {machine_label(m)}")
-    print(f"  {len(shown) + 1}) Show all {len(machines)} machines")
+    print(f"  {len(shown) + 1}) Show all {len(models)} printers")
     print("  0) Cancel / back")
     v = ask("Choice", "1")
     if v == "0":
