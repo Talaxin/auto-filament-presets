@@ -119,6 +119,11 @@ the script does is preceded by a timestamped backup on the printer.
 | Creality Print 7 | best-effort (detected automatically) |
 | K3 | tested |
 | K2 Plus | tested |
+| K2, K2 Pro, K2 SE, K1 series, Ender series, ... | offered, marked "untested" in the picker |
+
+The picker first lists the printers you have set up in Creality Print, then a
+full list with the popular families on top. If you test one of the untested
+models and it works, add it to `TESTED_MACHINES` in `install.py` (PRs welcome).
 
 ## Contributing
 
