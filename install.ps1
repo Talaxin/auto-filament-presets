@@ -1,9 +1,9 @@
 # One-liner bootstrap for creality-filament-presets:
 #   irm https://raw.githubusercontent.com/Talaxin/creality-filament-presets/main/install.ps1 | iex
-# Downloads the latest repo zip, and starts the interactive installer.
+# Downloads the latest repo zip into a fresh temp folder and starts the interactive installer.
 $ErrorActionPreference = 'Stop'
-$zip = Join-Path $env:TEMP 'creality-filament-presets.zip'
-$dir = Join-Path $env:TEMP 'creality-filament-presets-main'
+$run = Join-Path $env:TEMP ('cfp-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$zip = Join-Path $run 'repo.zip'
 $url = 'https://github.com/Talaxin/creality-filament-presets/archive/refs/heads/main.zip'
 
 $py = Get-Command python -ErrorAction SilentlyContinue
@@ -14,10 +14,8 @@ if (-not $py) {
 }
 
 Write-Host 'Downloading creality-filament-presets...'
+New-Item -ItemType Directory -Path $run -Force | Out-Null
 Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
-# If an earlier run left us inside the folder, step out so it can be replaced.
-if ((Get-Location).Path -like "$dir*") { Set-Location $env:TEMP }
-if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
-Expand-Archive -Path $zip -DestinationPath $env:TEMP -Force
-Set-Location $dir
+Expand-Archive -Path $zip -DestinationPath $run -Force
+Set-Location (Join-Path $run 'creality-filament-presets-main')
 & $py.Source install.py
