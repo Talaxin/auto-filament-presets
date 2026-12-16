@@ -883,6 +883,10 @@ def choose_machine(machines):
     if v.isdigit() and 1 <= int(v) <= len(shown):
         return shown[int(v) - 1]
     return shown[0]
+
+
+def target_profile(db):
+    """The printer identity most of the entries already use, to retarget new ones to."""
     c = Counter((x.get("printerIntName"), x.get("printerName"), tuple(x.get("nozzleDiameter") or []))
                 for x in db["result"]["list"])
     return c.most_common(1)[0][0] if c else ("", "", [])
