@@ -166,6 +166,11 @@ contribute it directly:
 Not sure how? Even a half-finished profile is useful. Open the PR and I'll help
 clean it up.
 
+## Note
+
+This project was built with assistance from AI, but every change has been
+thoroughly reviewed and tested on real hardware before release.
+
 ## License
 \n[PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0): noncommercial use only.
 
