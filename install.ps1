@@ -18,11 +18,6 @@ New-Item -ItemType Directory -Path $run -Force | Out-Null
 Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
 Expand-Archive -Path $zip -DestinationPath $run -Force
 Set-Location (Join-Path $run 'creality-filament-presets-main')
-# If answers were piped in, feed them line by line (prompts stay readable).
-# Otherwise run normally so the installer reads your keyboard.
-$answers = @($input)
-if ($answers.Count -gt 0) {
-    $answers | & $py.Source install.py
-} else {
-    & $py.Source install.py
-}
+# Run directly so the installer reads your keyboard. (Do not pipe $input here:
+# when this script itself runs via `irm | iex`, $input is not empty.)
+& $py.Source install.py
