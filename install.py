@@ -247,7 +247,7 @@ class _Screen:
 
 
 def _rows_to_lines(rows, cursor, selected, expanded, title):
-    lines = [title, "  UP/DOWN move | SPACE toggle | A all | D none | E expand | C collapse | ENTER done", ""]
+    lines = [title, "  UP/DOWN move | SPACE toggle | E expand | C collapse | A all | D none | ENTER done", ""]
     for i, (kind, label, names) in enumerate(rows):
         mark = ">" if i == cursor else " "
         if kind == "vendor":
@@ -301,9 +301,11 @@ def pick_presets(title, selected=None, available=None):
             elif key == "d":
                 selected.clear()
             elif key == "e":
-                expanded = {v: True for v in VENDORS}
+                if kind == "vendor":
+                    expanded[label] = True
             elif key == "c":
-                expanded = {v: False for v in VENDORS}
+                if kind == "vendor":
+                    expanded[label] = False
             elif key == "enter":
                 return selected
             elif key == "up":
