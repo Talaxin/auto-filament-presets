@@ -80,6 +80,22 @@ MODEL_NAMES = {  # printerIntName -> friendly model name
     "F039": "K3", "F008": "K2 Plus", "F018": "K1", "F012": "K1 Max", "F021": "Ender-3 V3",
     "F029": "Ender-3 V3 KE", "F030": "Ender-3 V3 Plus", "F031": "K1C",
 }
+# Printer families the presets have actually been tried on. Anything else is
+# offered too, but labelled "untested" - add a family here once someone
+# confirms it works (see "Contributing" in the README).
+TESTED_MACHINES = ("Creality K3", "Creality K2 Plus")
+# Shown first in the machine picker, in this order (0.4 nozzle preferred).
+MACHINE_FAMILIES = [
+    "Creality K3",
+    "Creality K2 Plus",
+    "Creality K2 Pro",
+    "Creality K2",
+    "Creality K2 SE",
+    "Creality K1 Max",
+    "Creality K1C",
+    "Creality K1 SE",
+    "Creality K1",
+]
 
 # ---------------------------------------------------------------------------
 # small helpers
@@ -221,8 +237,7 @@ class _Screen:
                 start = 0
             lines = head + body[start:start + keep]
         if not self.live:
-            print("\n".join(lines))
-            print()
+            self.prev = list(lines)  # only the final frame is printed by done()
             return
         out = []
         for i, line in enumerate(lines):
@@ -245,6 +260,9 @@ class _Screen:
                 sys.stdout.write(f"\x1b[{len(self.prev)}B")
             sys.stdout.write("\r\n")
             sys.stdout.flush()
+        elif self.prev:
+            print("\n".join(self.prev))
+            print()
 
 
 def _rows_to_lines(rows, cursor, selected, expanded, title):
@@ -455,9 +473,7 @@ def install_cp(args, machine=None, dry_run=False, remove=False):
         if args.yes:
             machine = "Creality K3" if "Creality K3" in machines else (machines[0] if machines else "Creality K3")
         else:
-            pref = [m for m in machines if m in ("Creality K3", "Creality K2 Plus")] or machines
-            idx = choose("Which printer model should the presets target?", pref[:30])
-            machine = pref[idx]
+            machine = choose_machine(machines)
     info(f"Target machine: {machine}")
 
     if args.presets:
@@ -666,7 +682,84 @@ def prompt_connection(args=None):
     return Printer(host, pw)
 
 
-def target_profile(db):
+def user_machines():
+    """Machine profiles the user actually set up in Creality Print (user presets)."""
+    if os.name != "nt":
+        return []
+    base = Path(os.environ.get("APPDATA", "")) / "Creality" / "Creality Print"
+    names = []
+    for d in sorted(base.glob("*")):
+        for p in (d / "user").glob("*/machine/*.json"):
+            try:
+                n = json.load(open(p, encoding="utf-8")).get("name")
+            except Exception:
+                n = None
+            if n:
+                names.append(n)
+    return names
+
+
+def printer_model_name(printer_name):
+    """'Creality K2 Plus 0.4 nozzle' -> 'K2 Plus' (for matching against user presets)."""
+    n = printer_name.replace("Creality ", "").replace("Default ", "")
+    return n.split(" 0.")[0]
+
+
+def user_has_model(model, user_names):
+    for n in user_names:
+        if printer_model_name(n) == model:
+            return True
+    return False
+
+
+def is_tested(machine):
+    return any(machine == t or machine.startswith(t + " ") for t in TESTED_MACHINES)
+
+
+def machine_label(machine):
+    return machine if is_tested(machine) else machine + "  (untested)"
+
+
+def list_machines(machines):
+    """Order machine names: known families first (0.4 nozzle first), then the rest."""
+    def family_key(m):
+        for i, fam in enumerate(MACHINE_FAMILIES):
+            if m == fam or m.startswith(fam + " "):
+                nozzle = "0.4" in m
+                return (i, 0 if m == fam else 1, 0 if nozzle else 1, m)
+        return (len(MACHINE_FAMILIES), 0, 0, m)
+    return sorted(machines, key=family_key)
+
+
+def choose_machine(machines):
+    user_names = user_machines()
+    yours = [m for m in machines if any(printer_model_name(n) == m.replace("Creality ", "").split(" 0.")[0] for n in user_names)]
+    if yours:
+        print("\nYour printers (set up in Creality Print):")
+        ordered_yours = list_machines(yours)
+        for i, m in enumerate(ordered_yours, 1):
+            print(f"  {i}) {machine_label(m)}")
+        v = ask("Which printer model should the presets target (number, or 0 for the full list)", "1")
+        if v.isdigit() and 1 <= int(v) <= len(ordered_yours):
+            return ordered_yours[int(v) - 1]
+    ordered = list_machines(machines)
+    shown = ordered[:30]
+    print("\nWhich printer model should the presets target?")
+    for i, m in enumerate(shown, 1):
+        print(f"  {i}) {machine_label(m)}")
+    print(f"  {len(shown) + 1}) Show all {len(machines)} machines")
+    v = ask("Choice", "1")
+    if v.isdigit() and int(v) == len(shown) + 1:
+        print("\nAll machines:")
+        for i, m in enumerate(ordered, 1):
+            print(f"  {i}) {machine_label(m)}")
+        v = ask("Choice", "1")
+        if v.isdigit() and 1 <= int(v) <= len(ordered):
+            return ordered[int(v) - 1]
+        return ordered[0]
+    if v.isdigit() and 1 <= int(v) <= len(shown):
+        return shown[int(v) - 1]
+    return shown[0]
     c = Counter((x.get("printerIntName"), x.get("printerName"), tuple(x.get("nozzleDiameter") or []))
                 for x in db["result"]["list"])
     return c.most_common(1)[0][0] if c else ("", "", [])
