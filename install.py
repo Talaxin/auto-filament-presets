@@ -847,7 +847,7 @@ def user_machines(version=None):
         return []
     base = Path(os.environ.get("APPDATA", "")) / "Creality" / "Creality Print"
     names = []
-    for d in sorted(base.glob(version or "*")):
+    for d in sorted(base.glob(f"{version}*" if version else "*")):
         conf = d / "Creality.conf"
         try:
             text = conf.read_text(encoding="utf-8", errors="replace")
