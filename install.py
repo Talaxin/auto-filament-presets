@@ -88,11 +88,19 @@ DB_PATH = "/mnt/UDISK/creality/userdata/box/material_database.json"
 # ---------------------------------------------------------------------------
 def ask(prompt, default=""):
     suffix = f" [{default}]" if default else ""
-    try:
-        v = input(f"{prompt}{suffix}: ").strip()
-    except EOFError:
-        v = ""
+    v = input(f"{prompt}{suffix}: ").strip()
     return v or default
+
+
+def ask_password(prompt):
+    """Ask for a password; hides typing when attached to a real console."""
+    if sys.stdin.isatty():
+        try:
+            import getpass
+            return getpass.getpass(f"{prompt} (typing is hidden): ").strip()
+        except Exception:
+            pass
+    return ask(prompt)
 
 
 def ask_yes(prompt, default=True):
@@ -396,13 +404,10 @@ def connect_from_args(args, which="primary"):
     else:
         host, pw, label = args.host2, args.password2, args.printer2
     if not host:
-        preset = PRINTER_DEFAULTS.get(label or "", {})
-        host = ask("Printer IP", preset.get("host", "192.168.1.100"))
-        pw = ask("Root password", preset.get("password", ""))
+        host = ask("Printer IP (e.g. 192.168.1.100)")
         label = label or "printer"
     if not pw:
-        pw = PRINTER_DEFAULTS.get(label or "", {}).get("password", "")
-        pw = ask("Root password", pw)
+        pw = ask_password("Root password")
     info(f"Connecting to {label} at {host} ...")
     return Printer(host, pw, label=label or host)
 
@@ -568,27 +573,41 @@ def main():
     if args.dry_run:
         info("DRY RUN: no files on your PC or printer will be changed.\n")
 
-    action = args.action
-    if not action:
-        idx = choose("What do you want to do?",
-                     ["Install filament presets into Creality Print (CP7/CP8)",
-                      "Install filament presets into a printer (K3/K2 via SSH)",
-                      "Sync material libraries between two printers",
-                      "Show how to get root on the printer",
-                      "Exit"])
-        action = ["cp", "printer", "sync", "root-info", "exit"][idx]
+    actions = ["cp", "printer", "sync", "root-info", "exit"]
+    while True:  # interactive mode keeps returning to the menu
+        action = args.action
+        if not action:
+            idx = choose("What do you want to do?",
+                         ["Install filament presets into Creality Print (CP7/CP8)",
+                          "Install filament presets into a printer (K3/K2 via SSH)",
+                          "Sync material libraries between two printers",
+                          "Show how to get root on the printer",
+                          "Exit"])
+            action = actions[idx]
 
-    if action == "exit":
-        return
-    if action == "root-info":
-        print(ROOT_TEXT)
-        return
-    if action == "cp":
-        install_cp(args, machine=args.machine, dry_run=args.dry_run)
-    elif action == "printer":
-        install_to_printer(args, dry_run=args.dry_run)
-    elif action == "sync":
-        sync_printers(args, dry_run=args.dry_run)
+        if action == "exit":
+            return
+        try:
+            if action == "root-info":
+                print(ROOT_TEXT)
+            elif action == "cp":
+                install_cp(args, machine=args.machine, dry_run=args.dry_run)
+            elif action == "printer":
+                install_to_printer(args, dry_run=args.dry_run)
+            elif action == "sync":
+                sync_printers(args, dry_run=args.dry_run)
+        except SystemExit as e:
+            # a die() inside one action should not kill the whole session
+            if args.action:
+                raise
+            if e.code:
+                print(f"\n(action stopped: {e.code})\n")
+        except Exception as e:
+            if args.action:
+                raise
+            print(f"\n(action failed: {e})\n")
+        if args.action:
+            return
 
 
 if __name__ == "__main__":

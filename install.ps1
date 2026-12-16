@@ -15,6 +15,8 @@ if (-not $py) {
 
 Write-Host 'Downloading creality-filament-presets...'
 Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+# If an earlier run left us inside the folder, step out so it can be replaced.
+if ((Get-Location).Path -like "$dir*") { Set-Location $env:TEMP }
 if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
 Expand-Archive -Path $zip -DestinationPath $env:TEMP -Force
 Set-Location $dir
