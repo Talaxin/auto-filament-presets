@@ -88,7 +88,11 @@ DB_PATH = "/mnt/UDISK/creality/userdata/box/material_database.json"
 # ---------------------------------------------------------------------------
 def ask(prompt, default=""):
     suffix = f" [{default}]" if default else ""
-    v = input(f"{prompt}{suffix}: ").strip()
+    try:
+        v = input(f"{prompt}{suffix}: ").strip()
+    except EOFError:
+        print()
+        raise SystemExit("input ended")
     return v or default
 
 
