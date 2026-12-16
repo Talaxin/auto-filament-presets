@@ -2,7 +2,7 @@
 
 Tuned filament presets for Creality printers, plus a small interactive installer.
 
-The presets cover **Overture**, **MarsWork** and **PolyDissolve S1** (Polymaker
+The presets cover **Overture**, **MarsWork** and **Polymaker** (PolyDissolve S1
 PVA), with temperatures, bed temperatures, flow limits and densities taken from
 the manufacturers' technical data sheets for a 0.4 mm nozzle.
 

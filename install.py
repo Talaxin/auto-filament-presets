@@ -2,7 +2,7 @@
 """
 Creality Filament Presets - interactive installer.
 
-Installs tuned filament presets (Overture / MarsWork / PolyDissolve S1) into:
+Installs tuned filament presets (Overture / MarsWork / Polymaker) into:
   1. Creality Print (CP7 / CP8) as system presets, so Auto Mapping works;
   2. A Creality printer's material database (K3, K2 Plus, ...) over SSH.
 
