@@ -114,7 +114,10 @@ def ask_password(prompt):
     if sys.stdin.isatty():
         try:
             import getpass
-            return getpass.getpass(f"{prompt} (typing is hidden): ").strip()
+            pw = getpass.getpass(f"{prompt} (typing is hidden): ").strip()
+            if pw:
+                return pw
+            return ask(prompt)
         except Exception:
             pass
     return ask(prompt)
@@ -136,6 +139,7 @@ def choose(prompt, options, default_index=0):
         v = ask("Choice", str(default_index + 1))
         if v.isdigit() and 1 <= int(v) <= len(options):
             return int(v) - 1
+        warn(f"enter a number from 1 to {len(options)}")
 
 
 def info(msg):
@@ -568,7 +572,21 @@ class Printer:
         self.host = host
         self.cli = paramiko.SSHClient()
         self.cli.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-        self.cli.connect(host, port=port, username=user, password=password, timeout=timeout)
+        try:
+            self.cli.connect(host, port=port, username=user, password=password, timeout=timeout)
+        except paramiko.AuthenticationException:
+            die(f"Authentication failed for root@{host}.\n"
+                "  - the root password is wrong (fix it with 'Forget a saved printer' and reconnect)\n"
+                "  - root SSH is not enabled yet (menu option 3 explains how)")
+        except paramiko.SSHException as e:
+            if "not found in" in str(e) or "known_hosts" in str(e):
+                die(f"SSH host key changed for {host}. If the printer was reset or replaced, "
+                    f"remove the old key from ~/.ssh/known_hosts and retry.")
+            raise
+        except OSError as e:
+            die(f"Cannot reach {host}:{port} ({e.strerror or e}). "
+                "Check that the printer is on and the IP address is correct.")
+        self.password = password
         self.label = self.detect_label()
 
     def run(self, cmd, timeout=120):
@@ -715,6 +733,33 @@ def forget_printer(host):
     info(f"Forgot {host}.")
 
 
+def connect_with_retry(host, pw, saved=None):
+    """Connect, and if the password is rejected, let the user fix and re-save it."""
+    while True:
+        try:
+            return Printer(host, pw)
+        except SystemExit as e:  # Printer dies with a readable reason
+            reason = str(e.code or "")
+            if reason == "1":
+                # die() exits with code 1 after printing its own ERROR line;
+                # that is the wrong-password / unreachable cases from Printer.
+                reason = ""
+                if not ask_yes(f"Retry connecting to {host}?", True):
+                    raise
+            else:
+                print(f"\n{reason}\n")
+            if "Cannot reach" in reason:
+                new_host = ask("Printer IP address (blank to give up)", host)
+                if not new_host:
+                    raise
+                host = new_host
+            pw = ask_password(f"Root password for {host} (blank to give up)")
+            if not pw:
+                raise
+            if saved is not None and ask_yes(f"Update the saved password for {host}?", True):
+                save_printer(host, pw)
+
+
 def prompt_connection(args=None):
     """Connect to a printer.
 
@@ -723,15 +768,16 @@ def prompt_connection(args=None):
     """
     host = getattr(args, "host", None) or ""
     pw = getattr(args, "password", None) or ""
+    saved = load_saved_printers()
     if not host:
-        saved = load_saved_printers()
         options = [f"{d.get('label') or 'printer'} at {d['host']}" for d in saved]
         options.append("A new printer (enter IP and password)")
-        if saved:
-            idx = choose("Which printer?", options)
-            if idx < len(saved):
-                host, pw = saved[idx]["host"], saved[idx]["password"]
-        if not host:
+        idx = choose("Which printer?", options)
+        if idx < len(saved):
+            host, pw = saved[idx]["host"], saved[idx]["password"]
+            if not pw:
+                pw = ask_password(f"Root password for {host}")
+        else:
             while not host:
                 host = ask("Printer IP address")
             while not pw:
@@ -741,10 +787,10 @@ def prompt_connection(args=None):
     if not pw:
         pw = ask_password("Root password")
     info(f"Connecting to {host} ...")
-    printer = Printer(host, pw)
+    printer = connect_with_retry(host, pw, saved=saved)
     for d in load_saved_printers():  # refresh the label with the model the printer reports
-        if d["host"] == host and d.get("label") != printer.label:
-            save_printer(host, d["password"], printer.label)
+        if d["host"] == printer.host and d.get("label") != printer.label:
+            save_printer(printer.host, d["password"], printer.label)
     return printer
 
 
@@ -1042,7 +1088,7 @@ def main():
         except Exception as e:
             if args.action:
                 raise
-            print(f"\n(action failed: {e})\n")
+            print(f"\n(action failed: {e or type(e).__name__})\n")
         if args.action:
             return
 
