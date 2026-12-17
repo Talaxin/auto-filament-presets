@@ -495,14 +495,17 @@ def install_cp(args, machine=None, dry_run=False, remove=False):
             machines.append(nm)
     if not machine:
         if args.yes:
-            machine = "Creality K3" if "Creality K3" in machines else (machines[0] if machines else "Creality K3")
+            machine = ["Creality K3"] if "Creality K3" in machines else ([machines[0]] if machines else ["Creality K3"])
         else:
             machine = choose_machine(machines, version=label.replace("Creality Print ", "").strip())
+    elif isinstance(machine, str):
+        machine = [m.strip() for m in machine.split(",") if m.strip()]
     # a model covers every nozzle variant it has (selecting K2 Plus applies to 0.2/0.4/0.6/0.8)
-    compat = [m for m in machines if m == machine or m.startswith(machine + " 0.")]
+    compat = [m for m in machines if any(m == model or m.startswith(model + " 0.") for model in machine)]
     if not compat:
-        compat = [machine]
-    info(f"Target machine: {machine}" + (f" (all nozzles: {', '.join(compat)})" if len(compat) > 1 else ""))
+        compat = list(machine)
+    info(f"Target machine{'s' if len(machine) > 1 else ''}: {', '.join(machine)}"
+         + (f" (all nozzles: {', '.join(compat)})" if len(compat) > len(machine) else ""))
 
     if args.presets:
         wanted = set(args.presets.split(","))
@@ -537,8 +540,12 @@ def install_cp(args, machine=None, dry_run=False, remove=False):
     written, skipped = [], []
     for name in [f[0] for f in FILAMENTS if f[0] in wanted]:
         material = FILAMENT_BY_NAME[name][1]
-        base_stem = find_base(vf, machine, material)
-        if not base_stem:  # no base for the exact model name: try any of its nozzle variants
+        base_stem = None
+        for model in machine:  # first the chosen models, then any of their nozzle variants
+            base_stem = find_base(vf, model, material)
+            if base_stem:
+                break
+        if not base_stem:
             for variant in compat:
                 base_stem = find_base(vf, variant, material)
                 if base_stem:
@@ -889,7 +896,10 @@ def list_machines(machines):
 
 
 def choose_machine(machines, version=None):
-    """Pick a printer model. Nozzle variants are never offered: one model covers all its nozzles."""
+    """Pick printer models. Nozzle variants are never offered: one model covers all its nozzles.
+
+    Returns a list of model names; 0 at the 'your printers' prompt means all of them.
+    """
     models = list(dict.fromkeys(re.sub(r" 0\.\d nozzle$", "", m) for m in machines))
     user_names = user_machines(version)
     yours = [m for m in models if any(printer_model_name(n) == m.replace("Creality ", "") for n in user_names)]
@@ -898,11 +908,11 @@ def choose_machine(machines, version=None):
         print("\nYour printers (set up in Creality Print):")
         for i, m in enumerate(ordered_yours, 1):
             print(f"  {i}) {machine_label(m)}")
-        v = ask("Which printer model should the presets target (number, or 0 for the full list)", "1")
+        v = ask("Which printer model should the presets target (number, 0 for all of these, or 'list' for every printer)", "1")
         if v.isdigit() and 1 <= int(v) <= len(ordered_yours):
-            return ordered_yours[int(v) - 1]
-        if not (v.isdigit() and int(v) == 0):
-            return ordered_yours[0]
+            return [ordered_yours[int(v) - 1]]
+        if v.isdigit() and int(v) == 0:
+            return ordered_yours
     ordered = list_machines(models)
     shown = ordered[:30]
     print("\nWhich printer model should the presets target?")
@@ -922,11 +932,11 @@ def choose_machine(machines, version=None):
         if v == "0":
             raise Cancelled()
         if v.isdigit() and 1 <= int(v) <= len(ordered):
-            return ordered[int(v) - 1]
-        return ordered[0]
+            return [ordered[int(v) - 1]]
+        return [ordered[0]]
     if v.isdigit() and 1 <= int(v) <= len(shown):
-        return shown[int(v) - 1]
-    return shown[0]
+        return [shown[int(v) - 1]]
+    return [shown[0]]
 
 
 def target_profile(db):
