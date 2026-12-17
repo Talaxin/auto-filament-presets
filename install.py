@@ -655,6 +655,33 @@ class Printer:
             model = hostname.split("-")[0]
         return model or hostname or self.host
 
+    def print_state(self):
+        """Current print state from Moonraker ('printing', 'paused', 'standby', ...) or '' if unknown."""
+        rc, out = self.run(
+            "python3 -c \"import json,urllib.request as u;"
+            "print(json.load(u.urlopen('http://localhost:7125/printer/objects/query?print_stats',timeout=5))"
+            "['result']['status']['print_stats']['state'])\" 2>/dev/null", timeout=30)
+        state = out.strip().lower() if rc == 0 else ""
+        if state in ("printing", "paused"):
+            return state
+        return ""
+
+    def confirm_idle(self):
+        """Refuse-by-default check: installing/removing presets reboots the printer."""
+        state = self.print_state()
+        if not state:
+            return True
+        filename = ""
+        rc, out = self.run(
+            "python3 -c \"import json,urllib.request as u;"
+            "print(json.load(u.urlopen('http://localhost:7125/printer/objects/query?print_stats',timeout=5))"
+            "['result']['status']['print_stats']['filename'])\" 2>/dev/null", timeout=30)
+        if rc == 0 and out.strip():
+            filename = f" ({out.strip()})"
+        warn(f"{self.label} is {state.upper()}{filename}!")
+        warn("Installing or removing presets REBOOTS the printer, which will kill that print.")
+        return ask_yes("Continue anyway? The print will be lost", False)
+
     def read_db(self):
         rc, out = self.run(f"cat {DB_PATH}", timeout=180)
         if rc != 0:
@@ -983,6 +1010,9 @@ def install_to_printer(args, dry_run=False):
     p = prompt_connection(args)
     try:
         info(f"Connected: {p.label} ({p.host})")
+        if not dry_run and not p.confirm_idle():
+            info("Cancelled.")
+            return False
         db = p.read_db()
         info(f"{p.label}: {len(db['result']['list'])} material entries")
         entries = json.load(open(ENTRIES_FILE, encoding="utf-8"))
@@ -1014,6 +1044,9 @@ def remove_from_printer(args, dry_run=False):
     p = prompt_connection(args)
     try:
         info(f"Connected: {p.label} ({p.host})")
+        if not dry_run and not p.confirm_idle():
+            info("Cancelled.")
+            return False
         db = p.read_db()
         lst = db["result"]["list"]
         info(f"{p.label}: {len(lst)} material entries")
@@ -1056,6 +1089,10 @@ def remove_presets(args, dry_run=False):
 def reboot_printer(args):
     p = prompt_connection(args)
     info(f"Connected: {p.label} ({p.host})")
+    if not p.confirm_idle():
+        info("Cancelled.")
+        p.close()
+        return False
     if not args.yes and not ask_yes(f"Reboot {p.label} now?", True):
         info("Cancelled.")
         p.close()

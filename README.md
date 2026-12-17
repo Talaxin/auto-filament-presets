@@ -17,7 +17,8 @@ nozzle.
   over SSH, so the touchscreen and the slicer agree on what is loaded. After
   writing, the printer reboots (the only safe way to reload the database - a
   partial app-stack restart can take the printer off the network); the menu
-  also has a "Reboot the printer" option.
+  also has a "Reboot the printer" option. The script checks first and warns
+  you if the printer is printing or paused, since the reboot would kill it.
 - **Explains how to get root access** on the printer.
 
 ## Quick start (Windows)
