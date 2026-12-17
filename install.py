@@ -898,7 +898,7 @@ def choose_machine(machines, version=None):
         print("\nYour printers (set up in Creality Print):")
         for i, m in enumerate(ordered_yours, 1):
             print(f"  {i}) {machine_label(m)}")
-        v = ask("Which printer model should the presets target (number, or 0 for the full list)", "1", allow_cancel=True)
+        v = ask("Which printer model should the presets target (number, or 0 for the full list)", "1")
         if v.isdigit() and 1 <= int(v) <= len(ordered_yours):
             return ordered_yours[int(v) - 1]
         if not (v.isdigit() and int(v) == 0):
