@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Creality Filament Presets - interactive installer.
+Auto Filament Presets - interactive installer.
 
 Installs tuned filament presets (Overture / MarsWork / Polymaker / Sunlu / Tecbears / eSUN) into:
   1. Creality Print (CP7 / CP8) as system presets, so Auto Mapping works;
@@ -716,9 +716,9 @@ class Printer:
 
 def config_path():
     if os.name == "nt":
-        base = Path(os.environ.get("APPDATA", "")) / "creality-filament-presets"
+        base = Path(os.environ.get("APPDATA", "")) / "auto-filament-presets"
     else:
-        base = Path.home() / ".config" / "creality-filament-presets"
+        base = Path.home() / ".config" / "auto-filament-presets"
     return base / "printers.json"
 
 
@@ -1095,7 +1095,7 @@ and the root password. Nothing is uploaded anywhere.
 # main
 # ---------------------------------------------------------------------------
 def main():
-    ap = argparse.ArgumentParser(description="Creality filament preset installer")
+    ap = argparse.ArgumentParser(description="Auto filament presets installer")
     ap.add_argument("--action", choices=["cp", "printer", "root-info", "remove", "reboot"],
                     help="skip the interactive menu")
     ap.add_argument("--machine", help="printer model for CP presets, e.g. 'Creality K3'")

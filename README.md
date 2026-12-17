@@ -1,4 +1,4 @@
-# Creality Filament Presets
+# Auto Filament Presets
 
 Tuned filament presets for Creality printers, plus a small interactive installer.
 
@@ -25,14 +25,14 @@ nozzle.
 One-liner (downloads the latest version and starts the installer):
 
 ```powershell
-irm https://raw.githubusercontent.com/Talaxin/creality-filament-presets/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/Talaxin/auto-filament-presets/main/install.ps1 | iex
 ```
 
 Or clone it yourself:
 
 ```powershell
-git clone https://github.com/Talaxin/creality-filament-presets
-cd creality-filament-presets
+git clone https://github.com/Talaxin/auto-filament-presets
+cd auto-filament-presets
 python install.py
 ```
 
@@ -51,7 +51,7 @@ What do you want to do?
 
 Saved printers: the first time you connect to a printer, the script offers to
 remember its IP and password (stored locally in
-`%APPDATA%\creality-filament-presets\printers.json`, readable only by your
+`%APPDATA%\auto-filament-presets\printers.json`, readable only by your
 Windows user). Next time you just pick it from the list. Use menu option 6 to
 forget one.
 
@@ -142,7 +142,7 @@ There are two easy ways to help, and both are welcome.
 
 ### 1. Ask for a profile (issue)
 
-Missing a brand or filament? Open a [new issue](https://github.com/Talaxin/creality-filament-presets/issues/new/choose)
+Missing a brand or filament? Open a [new issue](https://github.com/Talaxin/auto-filament-presets/issues/new/choose)
 and use the "Profile request" template. Please include:
 
 - the brand and exact filament name (as printed on the spool)
