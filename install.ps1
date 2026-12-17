@@ -1,10 +1,10 @@
-# One-liner bootstrap for creality-filament-presets:
-#   irm https://raw.githubusercontent.com/Talaxin/creality-filament-presets/main/install.ps1 | iex
+# One-liner bootstrap for auto-filament-presets:
+#   irm https://raw.githubusercontent.com/Talaxin/auto-filament-presets/main/install.ps1 | iex
 # Downloads the latest repo zip into a fresh temp folder and starts the interactive installer.
 $ErrorActionPreference = 'Stop'
 $run = Join-Path $env:TEMP ('cfp-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $zip = Join-Path $run 'repo.zip'
-$url = 'https://github.com/Talaxin/creality-filament-presets/archive/refs/heads/main.zip'
+$url = 'https://github.com/Talaxin/auto-filament-presets/archive/refs/heads/main.zip'
 
 $py = Get-Command python -ErrorAction SilentlyContinue
 if (-not $py) { $py = Get-Command py -ErrorAction SilentlyContinue }
@@ -13,12 +13,12 @@ if (-not $py) {
     return
 }
 
-Write-Host 'Downloading creality-filament-presets...'
+Write-Host 'Downloading auto-filament-presets...'
 $origin = (Get-Location).Path
 New-Item -ItemType Directory -Path $run -Force | Out-Null
 Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
 Expand-Archive -Path $zip -DestinationPath $run -Force
-Set-Location (Join-Path $run 'creality-filament-presets-main')
+Set-Location (Join-Path $run 'auto-filament-presets-main')
 # Run directly so the installer reads your keyboard. (Do not pipe $input here:
 # when this script itself runs via `irm | iex`, $input is not empty.)
 try {
