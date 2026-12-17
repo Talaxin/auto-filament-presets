@@ -650,7 +650,7 @@ class Printer:
             die(f"{self.label}: could not read {DB_PATH}: {out}")
         return json.loads(out)
 
-    def write_db(self, db, dry_run=False, reboot=False):
+    def write_db(self, db, dry_run=False):
         text = json.dumps(db, ensure_ascii=False)
         if dry_run:
             info(f"[dry-run] {self.label}: would write {len(db['result']['list'])} entries ({len(text)} bytes)")
@@ -671,15 +671,11 @@ class Printer:
         rc, out = self.run(f"mv /tmp/mdb.new {DB_PATH} && chmod 644 {DB_PATH} && echo installed")
         info(f"{self.label}: {out}")
         self.run("sync", timeout=30)
-        self.reboot()
-        return True
-
-    def restart_app(self):
-        # Kept for compatibility: restarting the app stack over SSH is not safe
+        # Always reboot after writing: restarting the app stack over SSH is not safe
         # (/etc/init.d/app runs kill_server.sh, which also kills wifi-server -
         # the printer drops off the network and needs a power cycle, seen on a K3),
-        # so this just reboots, which comes back with everything started in order.
-        info(f"{self.label}: rebooting so the new profiles load ...")
+        # and a partial restart can leave services (CFS, nozzles) half-started.
+        # A reboot comes back with everything started in order on every model.
         self.reboot()
         return True
 
@@ -969,7 +965,7 @@ def merge_entries(db, incoming, profile):
     return added, skipped
 
 
-def install_to_printer(args, dry_run=False, reboot=False):
+def install_to_printer(args, dry_run=False):
     p = prompt_connection(args)
     try:
         info(f"Connected: {p.label} ({p.host})")
@@ -995,12 +991,12 @@ def install_to_printer(args, dry_run=False, reboot=False):
         if not args.yes and not dry_run and not ask_yes("Write these entries to the printer?", True):
             info("Cancelled.")
             return False
-        return p.write_db(db, dry_run=dry_run, reboot=reboot)
+        return p.write_db(db, dry_run=dry_run)
     finally:
         p.close()
 
 
-def remove_from_printer(args, dry_run=False, reboot=False):
+def remove_from_printer(args, dry_run=False):
     p = prompt_connection(args)
     try:
         info(f"Connected: {p.label} ({p.host})")
@@ -1031,16 +1027,16 @@ def remove_from_printer(args, dry_run=False, reboot=False):
             return False
         db["result"]["list"] = keep
         db["result"]["count"] = len(keep)
-        return p.write_db(db, dry_run=dry_run, reboot=reboot)
+        return p.write_db(db, dry_run=dry_run)
     finally:
         p.close()
 
 
-def remove_presets(args, dry_run=False, reboot=False):
+def remove_presets(args, dry_run=False):
     where = choose("Remove from where?", ["Creality Print", "Printer (K3/K2 via SSH)"], allow_cancel=True)
     if where == 0:
         return install_cp(args, machine=args.machine, dry_run=dry_run, remove=True)
-    return remove_from_printer(args, dry_run=dry_run, reboot=reboot)
+    return remove_from_printer(args, dry_run=dry_run)
 
 
 def reboot_printer(args):
@@ -1093,7 +1089,6 @@ def main():
     ap.add_argument("--host", help="printer IP (skips the IP prompt; never prefilled)")
     ap.add_argument("--password", help="root password (skips the password prompt; never prefilled)")
     ap.add_argument("--dry-run", action="store_true", help="show what would happen, write nothing")
-    ap.add_argument("--reboot", action="store_true", help="(kept for compatibility: the printer is always rebooted after writing)")
     ap.add_argument("--yes", action="store_true", help="accept all defaults (non-interactive)")
     args = ap.parse_args()
 
@@ -1121,13 +1116,13 @@ def main():
             elif action == "cp":
                 install_cp(args, machine=args.machine, dry_run=args.dry_run)
             elif action == "remove":
-                remove_presets(args, dry_run=args.dry_run, reboot=args.reboot)
+                remove_presets(args, dry_run=args.dry_run)
             elif action == "reboot":
                 reboot_printer(args)
             elif action == "forget":
                 forget_saved_printer()
             elif action == "printer":
-                install_to_printer(args, dry_run=args.dry_run, reboot=args.reboot)
+                install_to_printer(args, dry_run=args.dry_run)
         except Cancelled:
             print("\n(cancelled)\n")
         except SystemExit as e:
