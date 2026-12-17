@@ -87,6 +87,7 @@ Enter finishes. Install only what you own, and remove single ones later with the
 
 ```powershell
 python install.py --action cp --machine "Creality K3"
+python install.py --action cp --machine "Creality K3,Creality K2 Plus"   # several models at once
 python install.py --action cp --presets "Overture PLA Basic,Overture PETG"
 python install.py --action remove --presets "Overture PETG"
 python install.py --action printer --host 192.168.1.100
