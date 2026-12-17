@@ -3,7 +3,7 @@
 Tuned filament presets for Creality printers, plus a small interactive installer.
 
 The presets cover **Overture**, **MarsWork**, **Polymaker** (PolyDissolve S1
-PVA), **Sunlu**, **Tecbears** and **eSun**, with temperatures, bed temperatures, flow limits and
+PVA), **Sunlu**, **Tecbears** and **eSUN**, with temperatures, bed temperatures, flow limits and
 densities taken from the manufacturers' technical data sheets for a 0.4 mm
 nozzle.
 

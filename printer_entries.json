@@ -3191,8 +3191,8 @@
   },
   "base": {
    "id": "99010",
-   "brand": "eSun",
-   "name": "eSun PLA+",
+   "brand": "eSUN",
+   "name": "eSUN PLA+",
    "alias": "",
    "meterialType": "PLA",
    "colors": [
@@ -3321,8 +3321,8 @@
   },
   "base": {
    "id": "99019",
-   "brand": "eSun",
-   "name": "eSun PETG",
+   "brand": "eSUN",
+   "name": "eSUN PETG",
    "alias": "",
    "meterialType": "PETG",
    "colors": [
