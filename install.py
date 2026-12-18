@@ -68,7 +68,7 @@ FILAMENT_BY_NAME = {f[0]: f for f in FILAMENTS}
 VENDORS = ["Overture", "MarsWork", "Polymaker", "Sunlu", "Tecbears", "eSUN"]
 # extra keys for special filaments
 EXTRA = {
-    "PolyDissolve S1": {"filament_soluble": "1", "filament_is_support": "1"},
+    "PolyDissolve S1": {"filament_soluble": "1"},
 }
 
 PLATE_KEYS = (
