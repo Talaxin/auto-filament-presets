@@ -418,10 +418,14 @@ def find_base(vendor_filament_dir, machine, material):
         for c in candidates:
             if c.lower().startswith(("generic " + tok).lower()):
                 return c
-    for c in candidates:
-        if c.lower().startswith("hyper "):
-            return c
-    return candidates[0] if candidates else None
+    # never fall back to a different material (e.g. a PLA base for PVA):
+    # prefer any profile of the right material, then give up so the caller
+    # can try another machine variant that does have one.
+    for tok in type_tokens:
+        for c in candidates:
+            if tok.lower() in c.lower():
+                return c
+    return None
 
 
 def make_preset(name, base_stem, base_json, machines):
