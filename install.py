@@ -62,7 +62,7 @@ FILAMENTS = [
     ("Sunlu PETG", "PETG", "Sunlu", 1.27, 24, 245, 245, 230, 260, 70, 12),
     ("eSUN PLA+", "PLA", "eSUN", 1.24, 20, 215, 220, 210, 230, 60, 15),
     ("eSUN PETG", "PETG", "eSUN", 1.27, 24, 245, 245, 230, 260, 80, 12),
-    ("Tecbears PLA", "PLA", "Tecbears", 1.24, 18, 205, 210, 190, 240, 55, 15),
+    ("Tecbears PLA", "PLA", "Tecbears", 1.25, 18, 210, 210, 200, 230, 55, 12),
 ]
 FILAMENT_BY_NAME = {f[0]: f for f in FILAMENTS}
 VENDORS = ["Overture", "MarsWork", "Polymaker", "Sunlu", "Tecbears", "eSUN"]
