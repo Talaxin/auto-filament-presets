@@ -414,6 +414,12 @@ def find_base(vendor_filament_dir, machine, material):
         "PLA": ["PLA"], "PETG": ["PETG"], "TPU": ["TPU 95A", "TPU"], "ABS": ["ABS"],
         "ASA": ["ASA"], "PA": ["PA"], "PC": ["PC"], "PVA": ["PVA"],
     }.get(material, [material])
+
+    def stem_tokens(c):
+        # 'Generic PLA-Silk @...' -> {'PLA-SILK'}; no substring matches (PC must not match PCTG)
+        first = c.split("@")[0].strip().upper().replace("GENERIC ", "").replace("HYPER ", "")
+        return set(re.split(r"[\s\-]+", first))
+
     for tok in type_tokens:
         for c in candidates:
             if c.lower().startswith(("generic " + tok).lower()):
@@ -423,19 +429,24 @@ def find_base(vendor_filament_dir, machine, material):
     # can try another machine variant that does have one.
     for tok in type_tokens:
         for c in candidates:
-            if tok.lower() in c.lower():
+            if tok.upper() in stem_tokens(c):
                 return c
+    return None
     return None
 
 
 def make_preset(name, base_stem, base_json, machines):
     _, material, vendor, density, cost, nozzle, first, lo, hi, bed, flow = FILAMENT_BY_NAME[name]
+    ftype = base_json.get("filament_type")
+    if isinstance(ftype, list):
+        ftype = ftype[0] if ftype else material
     p = {
         "type": "filament",
         "name": name,
         "from": "system",
         "instantiation": "true",
         "inherits": base_stem,
+        "filament_type": [ftype or material],
         "filament_id": base_json.get("filament_id", "GFL99"),
         "setting_id": base_json.get("setting_id", "GFSA04"),
         "compatible_printers": list(machines),
