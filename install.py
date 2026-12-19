@@ -80,6 +80,7 @@ PLATE_KEYS = (
 )
 
 DB_PATH = "/mnt/UDISK/creality/userdata/box/material_database.json"
+OVERRIDES_FILE = HERE / "preset_overrides.json"  # optional local edits, see "Edit a preset"
 MODEL_NAMES = {  # printerIntName -> friendly model name
     "F039": "K3", "F008": "K2 Plus", "F012": "K2 Pro", "F021": "K2", "F018": "K1",
     "F029": "Ender-3 V3 KE", "F030": "Ender-3 V3 Plus", "F031": "K1C",
@@ -178,6 +179,67 @@ def group_by_vendor(names):
     for n in names:
         g[FILAMENT_BY_NAME[n][2]].append(n)
     return g
+
+
+# ---------------------------------------------------------------------------
+# local preset overrides: edit a built-in preset without touching the repo
+# ---------------------------------------------------------------------------
+# preset_overrides.json (next to install.py) looks like:
+#   {"Overture PETG": {"cp": {"nozzle_temperature": "235"},
+#                      "printer": {"hot_plate_temp": "70"}}}
+# "cp" values are merged into the Creality Print preset, "printer" values into
+# the printer library entry's kvParam, every time the preset is installed.
+def load_overrides():
+    if not OVERRIDES_FILE.is_file():
+        return {}
+    try:
+        data = json.load(open(OVERRIDES_FILE, encoding="utf-8"))
+    except Exception as e:
+        warn(f"Ignoring {OVERRIDES_FILE.name}: {e}")
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_overrides(data):
+    if not data:
+        if OVERRIDES_FILE.is_file():
+            OVERRIDES_FILE.unlink()
+        return
+    with open(OVERRIDES_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, sort_keys=True)
+
+
+def apply_cp_overrides(name, preset):
+    edits = load_overrides().get(name, {}).get("cp") or {}
+    if edits:
+        preset.update(edits)
+        for k, v in edits.items():
+            if k.endswith("_plate_temp"):  # bed temp is stored per plate type
+                for pk in PLATE_KEYS:
+                    preset[pk] = v
+    return preset
+
+
+def apply_printer_overrides(name, entry):
+    edits = load_overrides().get(name, {}).get("printer") or {}
+    if edits:
+        entry["kvParam"].update(edits)
+        for k, v in edits.items():
+            if k == "filament_density":
+                entry["base"]["density"] = _to_number(v)
+            elif k.endswith("_plate_temp"):  # bed temp is stored per plate type
+                for pk in PRINTER_BED_KEYS:
+                    if pk in entry["kvParam"]:
+                        entry["kvParam"][pk] = v
+    return entry
+
+
+def _to_number(v):
+    try:
+        f = float(v)
+        return int(f) if f.is_integer() else f
+    except (TypeError, ValueError):
+        return v
 
 
 # ---------------------------------------------------------------------------
@@ -487,7 +549,7 @@ def register_in_vendor(vendor_json, names, remove=False):
     return changed, len(fl)
 
 
-def install_cp(args, machine=None, dry_run=False, remove=False):
+def install_cp(args, machine=None, dry_run=False, remove=False, presets=None):
     roots = cp_install_roots()
     if not roots:
         warn("No Creality Print install found (looked for resources/profiles/Creality.json).")
@@ -522,7 +584,9 @@ def install_cp(args, machine=None, dry_run=False, remove=False):
     info(f"Target machine{'s' if len(machine) > 1 else ''}: {', '.join(machine)}"
          + (f" (all nozzles: {', '.join(compat)})" if len(compat) > len(machine) else ""))
 
-    if args.presets:
+    if presets:
+        wanted = set(presets)
+    elif args.presets:
         wanted = set(args.presets.split(","))
     elif args.yes:
         wanted = {f[0] for f in FILAMENTS}
@@ -570,6 +634,7 @@ def install_cp(args, machine=None, dry_run=False, remove=False):
             continue
         base_json = json.load(open(vf / (base_stem + ".json"), encoding="utf-8"))
         preset = make_preset(name, base_stem, base_json, compat)
+        preset = apply_cp_overrides(name, preset)
         if not dry_run:
             try:
                 with open(vf / (name + ".json"), "w", encoding="utf-8") as fh:
@@ -1021,7 +1086,7 @@ def merge_entries(db, incoming, profile):
     return added, skipped
 
 
-def install_to_printer(args, dry_run=False):
+def install_to_printer(args, dry_run=False, presets=None):
     p = prompt_connection(args)
     try:
         info(f"Connected: {p.label} ({p.host})")
@@ -1031,7 +1096,11 @@ def install_to_printer(args, dry_run=False):
         db = p.read_db()
         info(f"{p.label}: {len(db['result']['list'])} material entries")
         entries = json.load(open(ENTRIES_FILE, encoding="utf-8"))
-        if args.presets:
+        entries = [apply_printer_overrides(e["base"].get("name"), e) for e in entries]
+        if presets:
+            wanted = set(presets)
+            entries = [e for e in entries if e["base"].get("name") in wanted]
+        elif args.presets:
             wanted = set(args.presets.split(","))
             entries = [e for e in entries if e["base"].get("name") in wanted]
         elif not args.yes:
@@ -1117,6 +1186,131 @@ def reboot_printer(args):
 
 
 # ---------------------------------------------------------------------------
+# edit a preset (advanced): local overrides for CP and/or the printer library
+# ---------------------------------------------------------------------------
+# shorthand names -> real keys, per target
+FIELD_ALIASES = {
+    "cp": {
+        "nozzle_temperature": "nozzle_temperature", "nozzle": "nozzle_temperature", "temp": "nozzle_temperature",
+        "first_layer_temperature": "nozzle_temperature_initial_layer",
+        "hot_plate_temp": "hot_plate_temp", "bed": "hot_plate_temp", "bed_temperature": "hot_plate_temp",
+        "nozzle_temperature_range_low": "nozzle_temperature_range_low", "min": "nozzle_temperature_range_low",
+        "nozzle_temperature_range_high": "nozzle_temperature_range_high", "max": "nozzle_temperature_range_high",
+        "filament_max_volumetric_speed": "filament_max_volumetric_speed", "flow": "filament_max_volumetric_speed",
+        "filament_flow_ratio": "filament_flow_ratio", "flow_ratio": "filament_flow_ratio",
+        "filament_retraction_length": "filament_retraction_length", "retraction": "filament_retraction_length",
+        "filament_retraction_speed": "filament_retraction_speed", "retraction_speed": "filament_retraction_speed",
+        "filament_density": "filament_density", "density": "filament_density",
+        "filament_cost": "filament_cost", "cost": "filament_cost",
+    },
+    "printer": {
+        "nozzle_temperature": "nozzle_temperature", "nozzle": "nozzle_temperature", "temp": "nozzle_temperature",
+        "first_layer_temperature": "nozzle_temperature_initial_layer",
+        "hot_plate_temp": "hot_plate_temp", "bed": "hot_plate_temp", "bed_temperature": "hot_plate_temp",
+        "nozzle_temperature_range_low": "nozzle_temperature_range_low", "min": "nozzle_temperature_range_low",
+        "nozzle_temperature_range_high": "nozzle_temperature_range_high", "max": "nozzle_temperature_range_high",
+        "filament_max_volumetric_speed": "filament_max_volumetric_speed", "flow": "filament_max_volumetric_speed",
+        "filament_flow_ratio": "filament_flow_ratio", "flow_ratio": "filament_flow_ratio",
+        "filament_retraction_length": "filament_retraction_length", "retraction": "filament_retraction_length",
+        "filament_retraction_speed": "filament_retraction_speed", "retraction_speed": "filament_retraction_speed",
+        "filament_density": "filament_density", "density": "filament_density",
+        "pressure_advance": "pressure_advance", "pa": "pressure_advance",
+    },
+}
+# keys that exist in the printer entry twice: the "hot_plate_temp" family is
+# stored per plate type, so a bed edit updates every plate temperature key.
+PRINTER_BED_KEYS = ("hot_plate_temp", "textured_plate_temp", "cool_plate_temp", "eng_plate_temp",
+                    "epoxy_resin_plate_temp", "customized_plate_temp")
+
+
+def _current_value(name, target, key):
+    """The value the preset currently has (override or built-in), for display."""
+    if target == "printer":
+        e = next((x for x in json.load(open(ENTRIES_FILE, encoding="utf-8"))
+                  if x["base"].get("name") == name), None)
+        if not e:
+            return ""
+        e = apply_printer_overrides(name, e)
+        if key == "filament_density":
+            return e["base"].get("density", "")
+        return e["kvParam"].get(key, "")
+    if key == "filament_density":
+        return FILAMENT_BY_NAME[name][3]
+    return FIELD_OVERRIDE_SHOWN.get(key, "")
+
+
+FIELD_OVERRIDE_SHOWN = {
+    "nozzle_temperature": "from FILAMENTS table", "nozzle_temperature_initial_layer": "from FILAMENTS table",
+    "hot_plate_temp": "from FILAMENTS table", "nozzle_temperature_range_low": "from FILAMENTS table",
+    "nozzle_temperature_range_high": "from FILAMENTS table", "filament_max_volumetric_speed": "from FILAMENTS table",
+}
+
+
+def _edit_fields(name, target):
+    """Ask for key = value pairs until an empty line. Returns {key: value}."""
+    edits = {}
+    examples = "temp, bed, flow, retraction, density, or any raw key"
+    print(f"\nEdit {name} ({'Creality Print preset' if target == 'cp' else 'printer library entry'})")
+    print(f"Type key = value per line ({examples}); empty line when done.")
+    while True:
+        line = ask("key = value", "")
+        if not line:
+            break
+        if "=" not in line:
+            warn("use  key = value")
+            continue
+        k, v = (s.strip() for s in line.split("=", 1))
+        key = FIELD_ALIASES[target].get(k.lower(), k)
+        if not key or not v:
+            warn("need both a key and a value")
+            continue
+        cur = _current_value(name, target, key)
+        edits[key] = v
+        info(f"  {key} = {v}" + (f"   (was {cur})" if cur not in ("", None) else ""))
+    return edits
+
+
+def edit_preset(args=None):
+    """Advanced: edit a built-in preset into local overrides (CP and/or printer)."""
+    data = load_overrides()
+    names = [f[0] for f in FILAMENTS]
+    print("\nWhich preset do you want to edit?")
+    for i, n in enumerate(names, 1):
+        print(f"  {i}) {n}")
+    print("  0) Cancel / back")
+    while True:
+        v = ask("Choice", "1")
+        if v == "0":
+            raise Cancelled()
+        if v.isdigit() and 1 <= int(v) <= len(names):
+            name = names[int(v) - 1]
+            break
+        warn(f"enter a number from 1 to {len(names)} (0 to cancel)")
+    edits = data.get(name, {})
+    for t in ("cp", "printer"):
+        if edits.get(t):
+            info(f"{name} ({t}) current overrides: " + ", ".join(f"{k}={v}" for k, v in edits[t].items()))
+    where = choose("Edit it for...", ["Creality Print preset", "Printer library (K3/K2 via SSH)", "Both"],
+                   allow_cancel=True)
+    targets = ["cp", "printer"] if where == 2 else [["cp", "printer"][where]]
+    for t in targets:
+        new = _edit_fields(name, t)
+        if new:
+            data.setdefault(name, {}).setdefault(t, {}).update(new)
+    if not any(data.get(name, {}).get(t) for t in ("cp", "printer")):
+        info("Nothing changed.")
+        return
+    save_overrides(data)
+    info(f"Saved to {OVERRIDES_FILE}.")
+    info("These edits are applied automatically the next time you install the preset.")
+    if ask_yes("Install it now with the new settings?", False):
+        if "cp" in targets:
+            install_cp(args, machine=args.machine, presets=[name], dry_run=args.dry_run)
+        if "printer" in targets:
+            install_to_printer(args, presets=[name], dry_run=args.dry_run)
+
+
+# ---------------------------------------------------------------------------
 # root access instructions
 # ---------------------------------------------------------------------------
 ROOT_TEXT = """
@@ -1148,7 +1342,7 @@ and the root password. Nothing is uploaded anywhere.
 # ---------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser(description="Auto filament presets installer")
-    ap.add_argument("--action", choices=["cp", "printer", "root-info", "remove", "reboot"],
+    ap.add_argument("--action", choices=["cp", "printer", "root-info", "remove", "reboot", "edit"],
                     help="skip the interactive menu")
     ap.add_argument("--machine", help="printer model for CP presets, e.g. 'Creality K3'")
     ap.add_argument("--presets", help="comma-separated preset names (skips the picker)")
@@ -1161,7 +1355,7 @@ def main():
     if args.dry_run:
         info("DRY RUN: no files on your PC or printer will be changed.\n")
 
-    actions = ["cp", "printer", "root-info", "remove", "reboot", "forget", "exit"]
+    actions = ["cp", "printer", "root-info", "remove", "reboot", "edit", "forget", "exit"]
     while True:  # interactive mode keeps returning to the menu
         action = args.action
         if not action:
@@ -1171,6 +1365,7 @@ def main():
                           "Show how to get root on the printer",
                           "Remove filament presets from Creality Print / Printer",
                           "Reboot the printer (if new profiles are not showing up)",
+                          "Advanced: edit a preset (Creality Print and/or printer library)",
                           "Forget a saved printer (IP + password)",
                           "Exit"])
             action = actions[idx]
@@ -1187,6 +1382,8 @@ def main():
                 reboot_printer(args)
             elif action == "forget":
                 forget_saved_printer()
+            elif action == "edit":
+                edit_preset(args)
             elif action == "printer":
                 install_to_printer(args, dry_run=args.dry_run)
         except Cancelled:
