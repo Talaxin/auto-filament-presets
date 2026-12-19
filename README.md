@@ -46,9 +46,13 @@ What do you want to do?
   3) Show how to get root on the printer
   4) Remove filament presets from Creality Print / Printer
   5) Reboot the printer (if new profiles are not showing up)
-  6) Forget a saved printer (IP + password)
-  7) Exit
+  6) Advanced: edit a preset (Creality Print and/or printer library)
+  7) Forget a saved printer (IP + password)
+  8) Exit
 ```
+
+> **Beta:** the "Advanced: edit a preset" option is new and still being
+> polished. Everything else on this page is stable.
 
 Saved printers: the first time you connect to a printer, the script offers to
 remember its IP and password (stored locally in
@@ -83,6 +87,32 @@ Space toggles a brand (all its filaments) or a single filament, `A`/`D` select
 all/none, `E`/`C` expand/collapse the focused brand, arrows (or `W`/`S`) move,
 Enter finishes. Install only what you own, and remove single ones later with the
 "Remove" menu entry.
+
+## Editing a preset (advanced, beta)
+
+Want different temperatures for a roll than the built-in preset uses? You do
+not need to fork the repo or create a user profile in Creality Print. In the
+menu pick **Advanced: edit a preset**, choose the preset, choose where the edit
+applies (**Creality Print preset**, **Printer library**, or **Both**), and type
+the values you want:
+
+```
+key = value: temp = 235
+key = value: bed = 70
+key = value: retraction = 0.9
+key = value: pressure_advance = 0.035
+key = value: (empty line when done)
+```
+
+Short names work (`temp`, `bed`, `flow`, `retraction`, `density`, `cost`,
+`pa`, ...) and any raw key can be used too (e.g. `filament_flow_ratio`). Your
+edits are saved to `preset_overrides.json` next to `install.py` and applied on
+top of the built-in values every time the preset is installed again - for
+Creality Print and/or the printer library, whichever you chose. Delete
+`preset_overrides.json` (or empty it out) to go back to the built-in values.
+The menu offers to install the preset right away with the new settings.
+
+Non-interactive: `python install.py --action edit`.
 
 ## Non-interactive use
 
