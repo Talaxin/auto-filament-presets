@@ -1340,9 +1340,28 @@ and the root password. Nothing is uploaded anywhere.
 # ---------------------------------------------------------------------------
 # main
 # ---------------------------------------------------------------------------
+def advanced_menu(args=None):
+    """Sub-menu for advanced tools. Returns to the main menu on Cancel / Back."""
+    tools = [("edit", "Edit a preset (Creality Print and/or printer library)")]
+    while True:
+        try:
+            idx = choose("Advanced - what do you want to do?",
+                         [label for _, label in tools] + ["Back"], allow_cancel=True)
+        except Cancelled:
+            return
+        if idx == len(tools):
+            return
+        action = tools[idx][0]
+        try:
+            if action == "edit":
+                edit_preset(args)
+        except Cancelled:
+            print("\n(cancelled)\n")
+
+
 def main():
     ap = argparse.ArgumentParser(description="Auto filament presets installer")
-    ap.add_argument("--action", choices=["cp", "printer", "root-info", "remove", "reboot", "edit"],
+    ap.add_argument("--action", choices=["cp", "printer", "root-info", "remove", "reboot", "advanced", "edit"],
                     help="skip the interactive menu")
     ap.add_argument("--machine", help="printer model for CP presets, e.g. 'Creality K3'")
     ap.add_argument("--presets", help="comma-separated preset names (skips the picker)")
@@ -1355,7 +1374,7 @@ def main():
     if args.dry_run:
         info("DRY RUN: no files on your PC or printer will be changed.\n")
 
-    actions = ["cp", "printer", "root-info", "remove", "reboot", "edit", "forget", "exit"]
+    actions = ["cp", "printer", "root-info", "remove", "reboot", "advanced", "forget", "exit"]
     while True:  # interactive mode keeps returning to the menu
         action = args.action
         if not action:
@@ -1365,7 +1384,7 @@ def main():
                           "Show how to get root on the printer",
                           "Remove filament presets from Creality Print / Printer",
                           "Reboot the printer (if new profiles are not showing up)",
-                          "Advanced: edit a preset (Creality Print and/or printer library)",
+                          "Advanced...",
                           "Forget a saved printer (IP + password)",
                           "Exit"])
             action = actions[idx]
@@ -1382,6 +1401,8 @@ def main():
                 reboot_printer(args)
             elif action == "forget":
                 forget_saved_printer()
+            elif action == "advanced":
+                advanced_menu(args)
             elif action == "edit":
                 edit_preset(args)
             elif action == "printer":

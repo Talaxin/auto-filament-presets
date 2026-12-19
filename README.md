@@ -46,13 +46,24 @@ What do you want to do?
   3) Show how to get root on the printer
   4) Remove filament presets from Creality Print / Printer
   5) Reboot the printer (if new profiles are not showing up)
-  6) Advanced: edit a preset (Creality Print and/or printer library)
+  6) Advanced...
   7) Forget a saved printer (IP + password)
   8) Exit
 ```
 
-> **Beta:** the "Advanced: edit a preset" option is new and still being
-> polished. Everything else on this page is stable.
+> **Beta:** the "Advanced..." submenu is new and still being polished.
+> Everything else on this page is stable.
+
+### Advanced menu
+
+`Advanced...` groups the tools that change how presets behave (more will be
+added here):
+
+```
+Advanced - what do you want to do?
+  1) Edit a preset (Creality Print and/or printer library)
+  2) Back
+```
 
 Saved printers: the first time you connect to a printer, the script offers to
 remember its IP and password (stored locally in
@@ -91,8 +102,8 @@ Enter finishes. Install only what you own, and remove single ones later with the
 ## Editing a preset (advanced, beta)
 
 Want different temperatures for a roll than the built-in preset uses? You do
-not need to fork the repo or create a user profile in Creality Print. In the
-menu pick **Advanced: edit a preset**, choose the preset, choose where the edit
+not need to fork the repo or create a user profile in Creality Print. Under
+**Advanced...** pick **Edit a preset**, choose the preset, choose where the edit
 applies (**Creality Print preset**, **Printer library**, or **Both**), and type
 the values you want:
 
