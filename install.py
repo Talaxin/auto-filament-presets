@@ -251,7 +251,10 @@ def _read_key():
     Falls back to reading a line when stdin is not a terminal (piped tests).
     """
     if not sys.stdin.isatty():
-        line = sys.stdin.readline().rstrip("\r\n")
+        line = sys.stdin.readline()
+        if line == "":  # EOF: nothing more to read, treat as cancel
+            return "esc"
+        line = line.rstrip("\r\n")
         if line == "":
             return "enter"
         if line.strip() == "":
@@ -421,9 +424,68 @@ def pick_presets(title, selected=None, available=None):
         screen.done()
 
 
-# ---------------------------------------------------------------------------
-# Creality Print (CP7 / CP8) preset install
-# ---------------------------------------------------------------------------
+def pick_one(title, names, details=None, all_label=None):
+    """Pick one preset from the same collapsible brand list as pick_presets.
+
+    Returns the chosen preset name, or all_label when that extra entry is picked.
+    """
+    names = list(names)
+    details = details or {}
+    by_vendor = {v: ns for v, ns in group_by_vendor(names).items()}
+    expanded = {v: False for v in VENDORS}
+    cursor = 0
+    screen = _Screen()
+    try:
+        while True:
+            rows = []
+            for v in VENDORS:
+                if v not in by_vendor:
+                    continue
+                rows.append(("vendor", v, by_vendor[v]))
+                if expanded[v]:
+                    for n in by_vendor[v]:
+                        rows.append(("item", n, None))
+            if all_label:
+                rows.append(("all", all_label, None))
+            cursor = min(cursor, len(rows) - 1)
+            lines = [title, "  UP/DOWN move | ENTER choose | E expand | C collapse | ESC cancel", ""]
+            for i, (kind, label, ns) in enumerate(rows):
+                mark = ">" if i == cursor else " "
+                if kind == "vendor":
+                    arrow = "v" if expanded[label] else ">"
+                    lines.append(f"{mark} {arrow} {label} ({len(ns)})")
+                elif kind == "all":
+                    lines.append(f"{mark}   {label}")
+                else:
+                    d = details.get(label)
+                    lines.append(f"{mark}   {label}" + (f"   ({d})" if d else ""))
+            screen.draw(lines, focus=3 + cursor)
+            key = _read_key()
+            kind, label, ns = rows[cursor]
+            if key == " ":
+                if kind == "vendor":
+                    expanded[label] = not expanded[label]
+                else:
+                    return label
+            elif key == "enter":
+                if kind == "vendor":
+                    expanded[label] = True
+                else:
+                    return label
+            elif key == "e":
+                if kind == "vendor":
+                    expanded[label] = True
+            elif key == "c":
+                if kind == "vendor":
+                    expanded[label] = False
+            elif key in ("esc", "q"):
+                raise Cancelled()
+            elif key == "up":
+                cursor = (cursor - 1) % len(rows)
+            elif key == "down":
+                cursor = (cursor + 1) % len(rows)
+    finally:
+        screen.done()
 def cp_install_roots():
     roots = []
     if os.name == "nt":
@@ -1273,19 +1335,7 @@ def _edit_fields(name, target):
 def edit_preset(args=None):
     """Advanced: edit a built-in preset into local overrides (CP and/or printer)."""
     data = load_overrides()
-    names = [f[0] for f in FILAMENTS]
-    print("\nWhich preset do you want to edit?")
-    for i, n in enumerate(names, 1):
-        print(f"  {i}) {n}")
-    print("  0) Cancel / back")
-    while True:
-        v = ask("Choice", "1")
-        if v == "0":
-            raise Cancelled()
-        if v.isdigit() and 1 <= int(v) <= len(names):
-            name = names[int(v) - 1]
-            break
-        warn(f"enter a number from 1 to {len(names)} (0 to cancel)")
+    name = pick_one("Which preset do you want to edit?", [f[0] for f in FILAMENTS])
     edits = data.get(name, {})
     for t in ("cp", "printer"):
         if edits.get(t):
@@ -1317,30 +1367,23 @@ def clear_overrides(args=None):
         info(f"No overrides saved ({OVERRIDES_FILE.name} is empty or missing) - every preset is already built-in.")
         return
     names = sorted(data)
-    print("\nWhich preset do you want to reset to its built-in settings?")
-    for i, n in enumerate(names, 1):
+    details = {}
+    for n in names:
         parts = []
         for t, label in (("cp", "CP"), ("printer", "printer")):
             if data[n].get(t):
                 parts.append(f"{label}: " + ", ".join(f"{k}={v}" for k, v in data[n][t].items()))
-        print(f"  {i}) {n}" + (f"   ({'; '.join(parts)})" if parts else ""))
-    print(f"  {len(names) + 1}) Everything (delete {OVERRIDES_FILE.name})")
-    print("  0) Cancel / back")
-    while True:
-        v = ask("Choice", "1")
-        if v == "0":
-            raise Cancelled()
-        if v.isdigit() and 1 <= int(v) <= len(names) + 1:
-            break
-        warn(f"enter a number from 1 to {len(names) + 1} (0 to cancel)")
-    if int(v) == len(names) + 1:
+        details[n] = "; ".join(parts)
+    picked = pick_one("Which preset do you want to reset to its built-in settings?",
+                      names, details, all_label=f"Everything (delete {OVERRIDES_FILE.name})")
+    if picked.startswith("Everything"):
         targets = list(data)
         if not ask_yes(f"Delete all overrides for {len(targets)} presets?", False):
             info("Nothing changed.")
             return
         data = {}
     else:
-        name = names[int(v) - 1]
+        name = picked
         targets = [name]
         if not ask_yes(f"Reset {name} to its built-in settings?", False):
             info("Nothing changed.")
