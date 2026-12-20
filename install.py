@@ -1320,7 +1320,7 @@ def install_to_printer(args, dry_run=False, presets=None):
             entries = [e for e in entries if e["base"].get("name") in picked]
         profile = target_profile(db)
         # an explicit, single-preset install is a deliberate update: replace existing entries
-        replace = bool(presets)
+        replace = bool(presets or args.presets)
         added, skipped, updated = merge_entries(db, entries, profile, replace=replace)
         info(f"To add: {len(added)} | updated: {len(updated)} | already present: {len(skipped)}")
         for a in added:

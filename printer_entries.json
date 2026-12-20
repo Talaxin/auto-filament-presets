@@ -2925,7 +2925,7 @@
    "textured_plate_temp_initial_layer": "55"
   },
   "base": {
-   "id": "99010",
+   "id": "UE1A8",
    "brand": "Sunlu",
    "name": "Sunlu PLA+ 2.0",
    "alias": "",
@@ -3055,7 +3055,7 @@
    "textured_plate_temp_initial_layer": "65"
   },
   "base": {
-   "id": "99019",
+   "id": "UDD38",
    "brand": "Sunlu",
    "name": "Sunlu PETG",
    "alias": "",
@@ -3190,7 +3190,7 @@
    "textured_plate_temp_initial_layer": "55"
   },
   "base": {
-   "id": "99010",
+   "id": "U3824",
    "brand": "eSUN",
    "name": "eSUN PLA+",
    "alias": "",
@@ -3320,7 +3320,7 @@
    "textured_plate_temp_initial_layer": "80"
   },
   "base": {
-   "id": "99019",
+   "id": "UF9D8",
    "brand": "eSUN",
    "name": "eSUN PETG",
    "alias": "",
@@ -3455,7 +3455,7 @@
    "textured_plate_temp_initial_layer": "55"
   },
   "base": {
-   "id": "99010",
+   "id": "U34AF",
    "brand": "Tecbears",
    "name": "Tecbears PLA",
    "alias": "",
