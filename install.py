@@ -1310,6 +1310,49 @@ def edit_preset(args=None):
             install_to_printer(args, presets=[name], dry_run=args.dry_run)
 
 
+def clear_overrides(args=None):
+    """Advanced: reset one preset (or everything) back to the built-in settings."""
+    data = load_overrides()
+    if not data:
+        info(f"No overrides saved ({OVERRIDES_FILE.name} is empty or missing) - every preset is already built-in.")
+        return
+    names = sorted(data)
+    print("\nWhich preset do you want to reset to its built-in settings?")
+    for i, n in enumerate(names, 1):
+        parts = []
+        for t, label in (("cp", "CP"), ("printer", "printer")):
+            if data[n].get(t):
+                parts.append(f"{label}: " + ", ".join(f"{k}={v}" for k, v in data[n][t].items()))
+        print(f"  {i}) {n}" + (f"   ({'; '.join(parts)})" if parts else ""))
+    print(f"  {len(names) + 1}) Everything (delete {OVERRIDES_FILE.name})")
+    print("  0) Cancel / back")
+    while True:
+        v = ask("Choice", "1")
+        if v == "0":
+            raise Cancelled()
+        if v.isdigit() and 1 <= int(v) <= len(names) + 1:
+            break
+        warn(f"enter a number from 1 to {len(names) + 1} (0 to cancel)")
+    if int(v) == len(names) + 1:
+        targets = list(data)
+        if not ask_yes(f"Delete all overrides for {len(targets)} presets?", False):
+            info("Nothing changed.")
+            return
+        data = {}
+    else:
+        name = names[int(v) - 1]
+        targets = [name]
+        if not ask_yes(f"Reset {name} to its built-in settings?", False):
+            info("Nothing changed.")
+            return
+        data.pop(name, None)
+    save_overrides(data)
+    info(f"Cleared overrides for: {', '.join(targets)}.")
+    if ask_yes("Reinstall these presets now with the built-in settings?", False):
+        install_cp(args, machine=args.machine, presets=targets, dry_run=args.dry_run)
+        install_to_printer(args, presets=targets, dry_run=args.dry_run)
+
+
 # ---------------------------------------------------------------------------
 # root access instructions
 # ---------------------------------------------------------------------------
@@ -1342,7 +1385,8 @@ and the root password. Nothing is uploaded anywhere.
 # ---------------------------------------------------------------------------
 def advanced_menu(args=None):
     """Sub-menu for advanced tools. Returns to the main menu on Cancel / Back."""
-    tools = [("edit", "Edit a preset (Creality Print and/or printer library)")]
+    tools = [("edit", "Edit a preset (Creality Print and/or printer library)"),
+             ("clear", "Clear overrides for a preset (reset to built-in)")]
     while True:
         try:
             idx = choose("Advanced - what do you want to do?",
@@ -1355,6 +1399,8 @@ def advanced_menu(args=None):
         try:
             if action == "edit":
                 edit_preset(args)
+            elif action == "clear":
+                clear_overrides(args)
         except Cancelled:
             print("\n(cancelled)\n")
 

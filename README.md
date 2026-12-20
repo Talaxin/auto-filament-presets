@@ -71,7 +71,8 @@ added here):
 ```
 Advanced - what do you want to do?
   1) Edit a preset (Creality Print and/or printer library)
-  2) Back
+  2) Clear overrides for a preset (reset to built-in)
+  3) Back
 ```
 
 Saved printers: the first time you connect to a printer, the script offers to
@@ -128,8 +129,11 @@ Short names work (`temp`, `bed`, `flow`, `retraction`, `density`, `cost`,
 `pa`, ...) and any raw key can be used too (e.g. `filament_flow_ratio`). Your
 edits are saved to `preset_overrides.json` next to `install.py` and applied on
 top of the built-in values every time the preset is installed again - for
-Creality Print and/or the printer library, whichever you chose. Delete
-`preset_overrides.json` (or empty it out) to go back to the built-in values.
+Creality Print and/or the printer library, whichever you chose.
+
+To go back, use **Advanced... > Clear overrides for a preset**: it lists every
+preset that has overrides (with the values), and resets one preset - or all of
+them - to the built-in settings, then optionally reinstalls them.
 The menu offers to install the preset right away with the new settings.
 
 Non-interactive: `python install.py --action edit`.
