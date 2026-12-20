@@ -1592,9 +1592,11 @@ def _edit_fields(name, target):
                     shown = f"[ {editing[1]}_ ]" if not editing[2] else f"[ {editing[1]} ]  (space toggles)"
                 elif k in edits:
                     e = edits[k]
-                    if _is_bool_key(k) and str(e) in ("0", "1"):
-                        e = "True" if str(e) == "1" else "False"
-                    shown = f"{e}   (was {v})"
+                    was = v
+                    if _is_bool_key(k):
+                        e = "True" if str(e) in ("1", "True") else "False"
+                        was = "True" if str(was) in ("1", "True") else "False"
+                    shown = f"{e}   (was {was})"
                 elif is_override:
                     shown = f"{v}   (override)"
                 else:
@@ -1610,7 +1612,6 @@ def _edit_fields(name, target):
                     val = ("1" if buf == "True" else "0") if is_bool else buf
                     if val != "":
                         edits[k] = val
-                        values = [(kk, (val if kk == k else v), o) for kk, v, o in values]
                     editing = None
                 elif is_bool and key in (" ", "up", "down", "left", "right"):
                     editing[1] = "False" if buf == "True" else "True"
@@ -1632,7 +1633,6 @@ def _edit_fields(name, target):
                     new = _edit_value(name, target, k)
                     if new is not None:
                         edits[k] = new
-                        values = [(kk, (new if kk == k else v), o) for kk, v, o in values]
                     screen = _Screen()
                     continue
                 cur = _current_value(name, target, k)
