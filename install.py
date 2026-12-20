@@ -1584,12 +1584,14 @@ def _edit_fields(name, target):
     try:
         while True:
             cursor = max(0, min(cursor, len(values) - 1))
-            lines = [title,
-                     "  UP/DOWN move | ENTER edit | SPACE/LEFT/RIGHT toggle True-False | ESC done", ""]
+            hint = ("  UP/DOWN move | ENTER save this value | ESC cancel this value"
+                    if editing else
+                    "  UP/DOWN move | ENTER edit | SPACE toggles True/False | ESC done")
+            lines = [title, hint, ""]
             for i, (k, v, is_override) in enumerate(values):
                 mark = ">" if i == cursor else " "
                 if editing and editing[0] == k:
-                    shown = f"[ {editing[1]}_ ]" if not editing[2] else f"[ {editing[1]} ]  (space toggles)"
+                    shown = f"[ {editing[1]}_ ]" if not editing[2] else f"[ {editing[1]} ]"
                 elif k in edits:
                     e = edits[k]
                     was = v
@@ -1667,11 +1669,13 @@ def edit_preset(args=None):
     targets = ["cp", "printer"] if where == 2 else [["cp", "printer"][where]]
     if "cp" in targets and not (args and args.dry_run) and not ensure_cp_closed(args):
         return
+    changed = False
     for t in targets:
         new = _edit_fields(name, t)
         if new:
+            changed = True
             data.setdefault(name, {}).setdefault(t, {}).update(new)
-    if not any(data.get(name, {}).get(t) for t in ("cp", "printer")):
+    if not changed:
         info("Nothing changed.")
         return
     save_overrides(data)
