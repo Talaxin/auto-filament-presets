@@ -138,6 +138,32 @@ def test_source_install_simulation():
     check(d["result"]["count"] == len(d["result"]["list"]), "result count field matches list")
 
 
+def test_overrides_survive_outside_the_repo():
+    print("overrides file lives outside the downloaded copy")
+    repo = HERE.resolve()
+    target = Path(install.OVERRIDES_FILE).resolve()
+    check(target != repo / "preset_overrides.json", f"not next to install.py ({target})")
+    check(repo not in target.parents, "not inside the repo/temp download")
+
+
+def test_printer_override_applied_without_mutating_source():
+    print("apply_printer_override merges edits into a copy")
+    saved = install.OVERRIDES_FILE
+    import tempfile
+    tmpdir = tempfile.mkdtemp()
+    try:
+        install.OVERRIDES_FILE = Path(tmpdir) / "preset_overrides.json"
+        install.save_overrides({"Tecbears PLA": {"printer": {"nozzle_temperature": "215", "filament_density": "1.3"}}})
+        e = ent("Tecbears PLA", "00001")
+        e["base"]["density"] = 1.24
+        out = install.apply_printer_overrides("Tecbears PLA", e)
+        check(out["kvParam"]["nozzle_temperature"] == "215", "override applied")
+        check(out["base"]["density"] == 1.3, "density mapped to base")
+        check("nozzle_temperature" not in e["kvParam"], "input entry not mutated")
+    finally:
+        install.OVERRIDES_FILE = saved
+
+
 if __name__ == "__main__":
     for t in [v for k, v in sorted(globals().items()) if k.startswith("test_")]:
         t()

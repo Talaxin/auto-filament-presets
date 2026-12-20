@@ -81,7 +81,12 @@ PLATE_KEYS = (
 )
 
 DB_PATH = "/mnt/UDISK/creality/userdata/box/material_database.json"
-OVERRIDES_FILE = HERE / "preset_overrides.json"  # optional local edits, see "Edit a preset"
+# Local edits from "Edit a preset". Kept in a persistent per-user folder, NOT next
+# to install.py: the one-liner runs from a fresh temp download each time, so a file
+# beside install.py would be thrown away between runs.
+OVERRIDES_FILE = (Path(os.environ.get("AFP_HOME") or
+                       Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "auto-filament-presets")
+                  / "preset_overrides.json")
 MODEL_NAMES = {  # printerIntName -> friendly model name
     "F039": "K3", "F008": "K2 Plus", "F012": "K2 Pro", "F021": "K2", "F018": "K1",
     "F029": "Ender-3 V3 KE", "F030": "Ender-3 V3 Plus", "F031": "K1C",
@@ -193,7 +198,7 @@ def group_by_vendor(names):
 # ---------------------------------------------------------------------------
 # local preset overrides: edit a built-in preset without touching the repo
 # ---------------------------------------------------------------------------
-# preset_overrides.json (next to install.py) looks like:
+# preset_overrides.json (in %LOCALAPPDATA%\auto-filament-presets, or $AFP_HOME) looks like:
 #   {"Overture PETG": {"cp": {"nozzle_temperature": "235"},
 #                      "printer": {"hot_plate_temp": "70"}}}
 # "cp" values are merged into the Creality Print preset, "printer" values into
@@ -214,6 +219,7 @@ def save_overrides(data):
         if OVERRIDES_FILE.is_file():
             OVERRIDES_FILE.unlink()
         return
+    OVERRIDES_FILE.parent.mkdir(parents=True, exist_ok=True)
     with open(OVERRIDES_FILE, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, sort_keys=True)
 
@@ -232,6 +238,7 @@ def apply_cp_overrides(name, preset):
 def apply_printer_overrides(name, entry):
     edits = load_overrides().get(name, {}).get("printer") or {}
     if edits:
+        entry = copy.deepcopy(entry)  # never mutate printer_entries.json's in-memory data
         entry["kvParam"].update(edits)
         for k, v in edits.items():
             if k == "filament_density":
