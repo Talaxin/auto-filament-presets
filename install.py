@@ -1184,19 +1184,43 @@ def target_profile(db):
     return c.most_common(1)[0][0] if c else ("", "", [])
 
 
-def retarget(entry, profile, target_inherits):
+def _inherits_material(inh):
+    """The material token of an inherits string ('Generic PLA @...' -> 'PLA')."""
+    if not inh:
+        return ""
+    first = inh.split("@")[0].strip().lower()
+    first = first.replace("generic ", "").replace("fdm_filament_", "")
+    return first.split()[0] if first.split() else ""
+
+
+def retarget(entry, profile, target_inherits, material=None):
     e = copy.deepcopy(entry)
     e["printerIntName"], e["printerName"] = profile[0], profile[1]
     if profile[2]:
         e["nozzleDiameter"] = list(profile[2])
     kv = e.setdefault("kvParam", {})
     inh = kv.get("inherits")
-    if inh and "@" in inh and target_inherits and inh not in target_inherits:
+    if inh and target_inherits:
         prefix = inh.split("@")[0]
-        for cand in target_inherits:
-            if cand.split("@")[0] == prefix:
-                kv["inherits"] = cand
-                break
+        best = None
+        if inh in target_inherits:
+            best = inh
+        else:
+            for cand in target_inherits:
+                if cand.split("@")[0] == prefix:
+                    best = cand
+                    break
+        if best and material:
+            # never keep a base of a different material (e.g. a PLA entry on fdm_filament_abs)
+            want = material.lower().replace("+", "")
+            got = _inherits_material(best).replace("+", "")
+            if got and got != want and not got.startswith(want) and not want.startswith(got):
+                for cand in sorted(target_inherits):
+                    if _inherits_material(cand).startswith(want) and "@" in cand:
+                        best = cand
+                        break
+        if best:
+            kv["inherits"] = best
     return e
 
 
@@ -1210,9 +1234,12 @@ def merge_entries(db, incoming, profile, replace=False):
         if not n:
             skipped.append("<noname>")
             continue
+        material = e["kvParam"].get("filament_type") or e["base"].get("material") or ""
+        if isinstance(material, list):
+            material = material[0] if material else ""
         if n in names:
             if replace:  # explicit install (e.g. after editing): update the existing entry
-                new = retarget(e, profile, inherits)
+                new = retarget(e, profile, inherits, material)
                 old = names[n]
                 idx = lst.index(old)
                 lst[idx] = new
@@ -1221,7 +1248,7 @@ def merge_entries(db, incoming, profile, replace=False):
             else:
                 skipped.append(n)
             continue
-        lst.append(retarget(e, profile, inherits))
+        lst.append(retarget(e, profile, inherits, material))
         names[n] = lst[-1]
         added.append(n)
     db["result"]["count"] = len(lst)
