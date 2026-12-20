@@ -1300,9 +1300,36 @@ def _current_value(name, target, key):
     if p and key in p:
         v = p[key]
         return v[0] if isinstance(v, list) and v else v
+    if p and key in _cp_base_values(name):
+        return _cp_base_values(name)[key]
     if key == "filament_density":
         return FILAMENT_BY_NAME[name][3]
     return ""
+
+
+def _cp_base_values(name):
+    """Every key from the base profile the preset inherits (the full settings page)."""
+    global _CP_BASE_CACHE
+    if name in _CP_BASE_CACHE:
+        return _CP_BASE_CACHE[name]
+    values = {}
+    try:
+        _, profiles = _find_cp_profiles()
+        if profiles:
+            vf, stem = _cp_base_for(name, profiles)
+            if stem:
+                base_json = json.load(open(vf / (stem + ".json"), encoding="utf-8"))
+                for k, v in base_json.items():
+                    if isinstance(v, list):
+                        v = v[0] if len(set(map(str, v))) <= 1 else "[" + ", ".join(map(str, v)) + "]"
+                    values[k] = v
+    except Exception:
+        pass
+    _CP_BASE_CACHE[name] = values
+    return values
+
+
+_CP_BASE_CACHE = {}
 
 
 def _cp_preset_for(name):
@@ -1378,6 +1405,25 @@ def _cp_base_for(name, profiles):
     return vf, None
 
 
+def _cp_known_keys(profiles):
+    """Every key any Creality Print filament profile uses (the full settings page)."""
+    global _CP_KNOWN_CACHE
+    if _CP_KNOWN_CACHE is not None:
+        return _CP_KNOWN_CACHE
+    keys = set()
+    vf = profiles / "Creality" / "filament"
+    for p in vf.glob("*.json"):
+        try:
+            keys.update(json.load(open(p, encoding="utf-8")))
+        except Exception:
+            continue
+    _CP_KNOWN_CACHE = sorted(keys)
+    return _CP_KNOWN_CACHE
+
+
+_CP_KNOWN_CACHE = None
+
+
 def _editable_values(name, target):
     """[(key, current value, is override)] of everything editable for this preset."""
     values = {}
@@ -1390,11 +1436,24 @@ def _editable_values(name, target):
             v = v[0] if len(set(map(str, v))) <= 1 else "[" + ", ".join(map(str, v)) + "]"
         values[k] = (v if v not in ("", None) else "(default)", False)
 
+    # the common settings first, then every other field the profile has
     for k in FIELD_ALIASES[target]:
         if k == FIELD_ALIASES[target][k]:  # skip alias names
             add(k)
     for k in PRINTER_BED_KEYS if target == "printer" else PLATE_KEYS:
         add(k)
+    if target == "printer":
+        e = next((x for x in json.load(open(ENTRIES_FILE, encoding="utf-8"))
+                  if x["base"].get("name") == name), None)
+        extra = sorted((e or {}).get("kvParam", {}))
+    else:
+        _, profiles = _find_cp_profiles()
+        extra = sorted(set(_cp_base_values(name)) | set(_cp_preset_for(name) or {})
+                       | set(_cp_known_keys(profiles) if profiles else []))
+    for k in extra:
+        if k not in ("type", "name", "from", "instantiation", "inherits", "compatible_printers",
+                     "filament_settings_id", "setting_id", "filament_id"):
+            add(k)
     overrides = load_overrides().get(name, {}).get(target) or {}
     for k, v in overrides.items():
         values[k] = (v, True)
