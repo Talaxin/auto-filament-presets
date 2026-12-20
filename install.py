@@ -1200,21 +1200,32 @@ def retarget(entry, profile, target_inherits):
     return e
 
 
-def merge_entries(db, incoming, profile):
+def merge_entries(db, incoming, profile, replace=False):
     lst = db["result"]["list"]
-    names = {x["base"].get("name") for x in lst}
+    names = {x["base"].get("name"): x for x in lst}
     inherits = {x["kvParam"].get("inherits") for x in lst if x["kvParam"].get("inherits")}
-    added, skipped = [], []
+    added, skipped, updated = [], [], []
     for e in incoming:
         n = e["base"].get("name")
-        if not n or n in names:
-            skipped.append(n or "<noname>")
+        if not n:
+            skipped.append("<noname>")
+            continue
+        if n in names:
+            if replace:  # explicit install (e.g. after editing): update the existing entry
+                new = retarget(e, profile, inherits)
+                old = names[n]
+                idx = lst.index(old)
+                lst[idx] = new
+                names[n] = new
+                updated.append(n)
+            else:
+                skipped.append(n)
             continue
         lst.append(retarget(e, profile, inherits))
-        names.add(n)
+        names[n] = lst[-1]
         added.append(n)
     db["result"]["count"] = len(lst)
-    return added, skipped
+    return added, skipped, updated
 
 
 def install_to_printer(args, dry_run=False, presets=None):
@@ -1240,11 +1251,15 @@ def install_to_printer(args, dry_run=False, presets=None):
             picked = pick_presets(title)
             entries = [e for e in entries if e["base"].get("name") in picked]
         profile = target_profile(db)
-        added, skipped = merge_entries(db, entries, profile)
-        info(f"To add: {len(added)} | already present: {len(skipped)}")
+        # an explicit, single-preset install is a deliberate update: replace existing entries
+        replace = bool(presets)
+        added, skipped, updated = merge_entries(db, entries, profile, replace=replace)
+        info(f"To add: {len(added)} | updated: {len(updated)} | already present: {len(skipped)}")
         for a in added:
             info(f"  + {a}")
-        if not added:
+        for u in updated:
+            info(f"  ~ {u} (updated)")
+        if not added and not updated:
             info("Nothing to do.")
             return True
         if not args.yes and not dry_run and not ask_yes("Write these entries to the printer?", True):
