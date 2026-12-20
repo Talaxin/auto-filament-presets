@@ -1285,8 +1285,26 @@ PRINTER_BED_KEYS = ("hot_plate_temp", "textured_plate_temp", "cool_plate_temp", 
                     "epoxy_resin_plate_temp", "customized_plate_temp")
 
 
+BOOL_KEYS = {
+    "filament_soluble", "filament_is_support", "enable_pressure_advance",
+    "activate_chamber_temp_control", "activate_air_filtration", "activate_chamber_layer",
+    "slow_down_for_layer_cooling", "material_flow_dependent_temperature",
+}
+
+
+def _is_bool_key(k):
+    return k in BOOL_KEYS or k.startswith(("activate_", "enable_"))
+
+
+def _show(v):
+    """Display form of a profile value."""
+    if isinstance(v, list):
+        v = v[0] if len(set(map(str, v))) <= 1 else "[" + ", ".join(map(str, v)) + "]"
+    return v
+
+
 def _current_value(name, target, key):
-    """The value the preset currently has (override or built-in), for display."""
+    """The value the preset currently has (resolved or override), for display."""
     if target == "printer":
         e = next((x for x in json.load(open(ENTRIES_FILE, encoding="utf-8"))
                   if x["base"].get("name") == name), None)
@@ -1295,41 +1313,66 @@ def _current_value(name, target, key):
         e = apply_printer_overrides(name, e)
         if key == "filament_density":
             return e["base"].get("density", "")
-        return e["kvParam"].get(key, "")
-    p = _cp_preset_for(name)
-    if p and key in p:
-        v = p[key]
-        return v[0] if isinstance(v, list) and v else v
-    if p and key in _cp_base_values(name):
-        return _cp_base_values(name)[key]
+        return _show(e["kvParam"].get(key, ""))
+    resolved = _cp_resolved(name)
+    if key in resolved:
+        return _show(resolved[key])
     if key == "filament_density":
         return FILAMENT_BY_NAME[name][3]
     return ""
 
 
-def _cp_base_values(name):
-    """Every key from the base profile the preset inherits (the full settings page)."""
-    global _CP_BASE_CACHE
-    if name in _CP_BASE_CACHE:
-        return _CP_BASE_CACHE[name]
-    values = {}
-    try:
-        _, profiles = _find_cp_profiles()
-        if profiles:
-            vf, stem = _cp_base_for(name, profiles)
-            if stem:
-                base_json = json.load(open(vf / (stem + ".json"), encoding="utf-8"))
-                for k, v in base_json.items():
-                    if isinstance(v, list):
-                        v = v[0] if len(set(map(str, v))) <= 1 else "[" + ", ".join(map(str, v)) + "]"
-                    values[k] = v
-    except Exception:
-        pass
-    _CP_BASE_CACHE[name] = values
-    return values
+def _find_cp_profiles():
+    """The Creality Print profiles dir (asks if several are installed, once per run)."""
+    global _CP_PROFILES
+    if _CP_PROFILES:
+        return _CP_PROFILES
+    roots = cp_install_roots()
+    if not roots:
+        warn("No Creality Print install found (looked for resources/profiles/Creality.json).")
+        return None, None
+    if len(roots) > 1 and not sys.stdin.isatty():
+        roots = roots[:1]
+    elif len(roots) > 1:
+        idx = choose("Which Creality Print install?", [r[0] for r in roots], allow_cancel=True)
+        roots = [roots[idx]]
+    _CP_PROFILES = roots[0]
+    return _CP_PROFILES
 
 
-_CP_BASE_CACHE = {}
+_CP_PROFILES = None
+
+
+def _cp_profile_index(profiles):
+    """{profile name: path} for every profile Creality Print ships (cached)."""
+    global _CP_INDEX
+    if _CP_INDEX is None:
+        _CP_INDEX = {}
+        for q in profiles.rglob("*.json"):
+            _CP_INDEX.setdefault(q.stem, q)
+    return _CP_INDEX
+
+
+_CP_INDEX = None
+
+
+def _cp_base_for(name, profiles):
+    """The base profile a preset would inherit from, or (None, None)."""
+    vf = profiles / "Creality" / "filament"
+    if not vf.is_dir():
+        return None, None
+    material = FILAMENT_BY_NAME[name][1]
+    machines = []
+    cj = json.load(open(profiles / "Creality.json", encoding="utf-8"))
+    for m in cj.get("machine_list", []):
+        nm = m.get("name") if isinstance(m, dict) else m
+        if nm:
+            machines.append(nm)
+    for machine in [m for m in machines if m.startswith("Creality K3")] or machines:
+        stem = find_base(vf, machine, material)
+        if stem:
+            return vf, stem
+    return vf, None
 
 
 def _cp_preset_for(name):
@@ -1365,44 +1408,41 @@ def _cp_preset_for(name):
 _CP_PRESET_CACHE = {}
 
 
-def _find_cp_profiles():
-    """The Creality Print profiles dir (asks if several are installed, once per run)."""
-    global _CP_PROFILES
-    if _CP_PROFILES:
-        return _CP_PROFILES
-    roots = cp_install_roots()
-    if not roots:
-        warn("No Creality Print install found (looked for resources/profiles/Creality.json).")
-        return None, None
-    if len(roots) > 1 and not sys.stdin.isatty():
-        roots = roots[:1]
-    elif len(roots) > 1:
-        idx = choose("Which Creality Print install?", [r[0] for r in roots], allow_cancel=True)
-        roots = [roots[idx]]
-    _CP_PROFILES = roots[0]
-    return _CP_PROFILES
+def _cp_resolved(name):
+    """The preset's settings with the whole inherits chain merged in."""
+    global _CP_RESOLVED
+    if name in _CP_RESOLVED:
+        return _CP_RESOLVED[name]
+    merged = {}
+    try:
+        _, profiles = _find_cp_profiles()
+        if profiles:
+            idx = _cp_profile_index(profiles)
+            vf = profiles / "Creality" / "filament"
+            start = None
+            if (vf / (name + ".json")).is_file():
+                start = json.load(open(vf / (name + ".json"), encoding="utf-8"))
+            else:
+                start = _cp_preset_for(name)
+            chain, cur, seen = [], start, set()
+            while isinstance(cur, dict):
+                chain.append(cur)
+                parent = cur.get("inherits")
+                if not parent or parent in seen or parent not in idx:
+                    break
+                seen.add(parent)
+                cur = json.load(open(idx[parent], encoding="utf-8"))
+            for d in reversed(chain):  # parents first, the preset itself last
+                for k, v in d.items():
+                    if k not in ("inherits", "name", "type", "from", "instantiation"):
+                        merged[k] = v
+    except Exception:
+        merged = {}
+    _CP_RESOLVED[name] = merged
+    return merged
 
 
-_CP_PROFILES = None
-
-
-def _cp_base_for(name, profiles):
-    """The base profile a preset would inherit from, or (None, None)."""
-    vf = profiles / "Creality" / "filament"
-    if not vf.is_dir():
-        return None, None
-    material = FILAMENT_BY_NAME[name][1]
-    machines = []
-    cj = json.load(open(profiles / "Creality.json", encoding="utf-8"))
-    for m in cj.get("machine_list", []):
-        nm = m.get("name") if isinstance(m, dict) else m
-        if nm:
-            machines.append(nm)
-    for machine in [m for m in machines if m.startswith("Creality K3")] or machines:
-        stem = find_base(vf, machine, material)
-        if stem:
-            return vf, stem
-    return vf, None
+_CP_RESOLVED = {}
 
 
 def _cp_known_keys(profiles):
@@ -1425,79 +1465,113 @@ _CP_KNOWN_CACHE = None
 
 
 def _editable_values(name, target):
-    """[(key, current value, is override)] of everything editable for this preset."""
+    """[(key, current value, is override)] of everything editable, sorted by key."""
     values = {}
 
     def add(k):
         if k in values:
             return
         v = _current_value(name, target, k)
-        if isinstance(v, list):  # per-extruder lists: show one value when they agree
-            v = v[0] if len(set(map(str, v))) <= 1 else "[" + ", ".join(map(str, v)) + "]"
-        values[k] = (v if v not in ("", None) else "(default)", False)
+        if _is_bool_key(k) and str(v) in ("0", "1"):
+            v = "True" if str(v) == "1" else "False"
+        values[k] = (v if v not in ("", None) else "(not set)", False)
 
-    # the common settings first, then every other field the profile has
-    for k in FIELD_ALIASES[target]:
-        if k == FIELD_ALIASES[target][k]:  # skip alias names
-            add(k)
-    for k in PRINTER_BED_KEYS if target == "printer" else PLATE_KEYS:
-        add(k)
+    keys = set(FIELD_ALIASES[target].values())
+    keys |= set(PRINTER_BED_KEYS if target == "printer" else PLATE_KEYS)
     if target == "printer":
         e = next((x for x in json.load(open(ENTRIES_FILE, encoding="utf-8"))
                   if x["base"].get("name") == name), None)
-        extra = sorted((e or {}).get("kvParam", {}))
+        keys |= set((e or {}).get("kvParam", {}))
     else:
         _, profiles = _find_cp_profiles()
-        extra = sorted(set(_cp_base_values(name)) | set(_cp_preset_for(name) or {})
-                       | set(_cp_known_keys(profiles) if profiles else []))
-    for k in extra:
-        if k not in ("type", "name", "from", "instantiation", "inherits", "compatible_printers",
-                     "filament_settings_id", "setting_id", "filament_id"):
+        keys |= set(_cp_resolved(name))
+        keys |= set(_cp_known_keys(profiles) if profiles else [])
+    skip = ("type", "name", "from", "instantiation", "inherits", "compatible_printers",
+            "filament_settings_id", "setting_id", "filament_id", "filament_nozzle_variant",
+            "filament_extruder_variant", "filament_notes", "filament_end_gcode", "filament_start_gcode")
+    for k in sorted(keys):
+        if k not in skip:
             add(k)
     overrides = load_overrides().get(name, {}).get(target) or {}
     for k, v in overrides.items():
         values[k] = (v, True)
-    return [(k, v, o) for k, (v, o) in values.items()]
+    return [(k, *values[k]) for k in sorted(values)]
 
 
 def _edit_value(name, target, key):
-    """Prompt for a single value. Returns the new value or None."""
+    """Prompt for a single value (non-terminal fallback). Returns it or None."""
     cur = _current_value(name, target, key)
+    hint = " (true/false)" if _is_bool_key(key) else ""
     while True:
-        v = ask(f"{key}" + (f" (now {cur})" if cur not in ("", None) else "") + " = new value", "", allow_cancel=True)
+        v = ask(f"{key}" + (f" (now {cur})" if cur not in ("", None) else "") + hint + " = new value",
+                "", allow_cancel=True)
         if not v:
             return None
-        if v.strip():
-            return v.strip()
+        v = v.strip()
+        if not v:
+            continue
+        if _is_bool_key(key):
+            low = v.lower()
+            if low in ("true", "t", "yes", "y", "1"):
+                return "1"
+            if low in ("false", "f", "no", "n", "0"):
+                return "0"
+            warn("use true or false")
+            continue
+        return v
 
 
 def _edit_fields(name, target):
     """Walk the preset's values in the terminal and edit them in place.
 
     Same keys as the preset picker: UP/DOWN move, ENTER edit, ESC done.
-    Returns {key: value} for the values that were changed (confirmed at the end).
+    Returns {key: value} for the values that were changed.
     """
     what = "Creality Print preset" if target == "cp" else "printer library entry"
     values = _editable_values(name, target)
     edits = {}
     cursor = 0
+    editing = None  # [key, buffer, is_bool]
     screen = _Screen()
     title = f"Edit {name} ({what})"
     try:
         while True:
             cursor = max(0, min(cursor, len(values) - 1))
-            lines = [title, "  UP/DOWN move | ENTER edit a value | ESC done", ""]
+            lines = [title,
+                     "  UP/DOWN move | ENTER edit | SPACE/LEFT/RIGHT toggle True-False | ESC done", ""]
             for i, (k, v, is_override) in enumerate(values):
                 mark = ">" if i == cursor else " "
-                if k in edits:
-                    shown = f"{edits[k]}   (was {v})"
+                if editing and editing[0] == k:
+                    shown = f"[ {editing[1]}_ ]" if not editing[2] else f"[ {editing[1]} ]  (space toggles)"
+                elif k in edits:
+                    e = edits[k]
+                    if _is_bool_key(k) and str(e) in ("0", "1"):
+                        e = "True" if str(e) == "1" else "False"
+                    shown = f"{e}   (was {v})"
                 elif is_override:
                     shown = f"{v}   (override)"
                 else:
                     shown = v
-                lines.append(f"{mark} {k:<32} {shown}")
+                lines.append(f"{mark} {k:<38} {shown}")
             screen.draw(lines, focus=3 + cursor)
             key = _read_key()
+            if editing:
+                k, buf, is_bool = editing
+                if key == "esc":
+                    editing = None
+                elif key == "enter":
+                    val = ("1" if buf == "True" else "0") if is_bool else buf
+                    if val != "":
+                        edits[k] = val
+                        values = [(kk, (val if kk == k else v), o) for kk, v, o in values]
+                    editing = None
+                elif is_bool and key in (" ", "up", "down", "left", "right"):
+                    editing[1] = "False" if buf == "True" else "True"
+                elif not is_bool and key in ("\x08", "\x7f", "backspace"):
+                    editing[1] = buf[:-1]
+                elif not is_bool and len(key) == 1 and key.isprintable():
+                    editing[1] = buf + key
+                continue
             if key in ("esc", "q"):
                 break
             if key == "up":
@@ -1505,14 +1579,20 @@ def _edit_fields(name, target):
             elif key == "down":
                 cursor = (cursor + 1) % len(values)
             elif key in ("enter", " "):
-                screen.done()
                 k = values[cursor][0]
-                new = _edit_value(name, target, k)
-                if new is not None:
-                    edits[k] = new
-                screen = _Screen()
-            elif key in ("a", "d", "e", "c"):
-                pass
+                if not sys.stdin.isatty():  # piped input: prompt below the list
+                    screen.done()
+                    new = _edit_value(name, target, k)
+                    if new is not None:
+                        edits[k] = new
+                        values = [(kk, (new if kk == k else v), o) for kk, v, o in values]
+                    screen = _Screen()
+                    continue
+                cur = _current_value(name, target, k)
+                if _is_bool_key(k):
+                    editing = [k, "True" if str(cur) in ("1", "True") else "False", True]
+                else:
+                    editing = [k, "" if cur in ("", "(not set)", None) else str(cur), False]
     finally:
         screen.done()
     if not edits:
@@ -1520,7 +1600,10 @@ def _edit_fields(name, target):
         return {}
     info(f"{len(edits)} value(s) changed:")
     for k, v in edits.items():
-        info(f"  {k} = {v}")
+        shown = v
+        if _is_bool_key(k) and str(v) in ("0", "1"):
+            shown = "True" if str(v) == "1" else "False"
+        info(f"  {k} = {shown}")
     return edits
 
 
