@@ -663,9 +663,14 @@ def install_cp(args, machine=None, dry_run=False, remove=False, presets=None):
     if not roots:
         warn("No Creality Print install found (looked for resources/profiles/Creality.json).")
         return False
+    global _CP_PROFILES, _LAST_MACHINE
     if len(roots) > 1 and not args.yes:
-        idx = choose("Which Creality Print install?", [r[0] for r in roots], allow_cancel=True)
-        roots = [roots[idx]]
+        if _CP_PROFILES and any(r[0] == _CP_PROFILES[0] for r in roots):
+            roots = [_CP_PROFILES]  # already asked earlier in this run
+        else:
+            idx = choose("Which Creality Print install?", [r[0] for r in roots], allow_cancel=True)
+            roots = [roots[idx]]
+            _CP_PROFILES = roots[0]
     label, profiles = roots[0]
     info(f"Using {label}: {profiles}")
     vf = profiles / "Creality" / "filament"
@@ -682,8 +687,12 @@ def install_cp(args, machine=None, dry_run=False, remove=False, presets=None):
     if not machine:
         if args.yes:
             machine = ["Creality K3"] if "Creality K3" in machines else ([machines[0]] if machines else ["Creality K3"])
+        elif _LAST_MACHINE:
+            machine = _LAST_MACHINE  # already asked earlier in this run
+            info(f"Using the printer model from before: {', '.join(machine)}")
         else:
             machine = choose_machine(machines, version=label.replace("Creality Print ", "").strip())
+            _LAST_MACHINE = machine
     elif isinstance(machine, str):
         machine = [m.strip() for m in machine.split(",") if m.strip()]
     # a model covers every nozzle variant it has (selecting K2 Plus applies to 0.2/0.4/0.6/0.8)
@@ -1010,9 +1019,11 @@ def prompt_connection(args=None):
 
     Saved printers are offered as choices (IP + password were stored the first
     time). --host / --password skip the prompts entirely (for scripting).
+    The printer picked earlier in this run is reused without asking again.
     """
-    host = getattr(args, "host", None) or ""
-    pw = getattr(args, "password", None) or ""
+    global _LAST_HOST, _LAST_PW
+    host = getattr(args, "host", None) or _LAST_HOST or ""
+    pw = getattr(args, "password", None) or (_LAST_PW if _LAST_HOST else "") or ""
     saved = load_saved_printers()
     if not host:
         options = [f"{d.get('label') or 'printer'} at {d['host']}" for d in saved]
@@ -1033,8 +1044,10 @@ def prompt_connection(args=None):
                 save_printer(host, pw)
     if not pw:
         pw = ask_password("Root password")
+    _LAST_HOST, _LAST_PW = host, pw
     info(f"Connecting to {host} ...")
     printer = connect_with_retry(host, pw, saved=saved)
+    _LAST_HOST, _LAST_PW = printer.host, pw
     for d in load_saved_printers():  # refresh the label with the model the printer reports
         if d["host"] == printer.host and d.get("label") != printer.label:
             save_printer(printer.host, d["password"], printer.label)
@@ -1388,6 +1401,9 @@ def _find_cp_profiles():
 
 
 _CP_PROFILES = None
+_LAST_MACHINE = None
+_LAST_HOST = None
+_LAST_PW = None
 
 
 def _cp_profile_index(profiles):
