@@ -29,11 +29,20 @@ One-liner (downloads the latest version and starts the installer):
 irm https://raw.githubusercontent.com/Talaxin/auto-filament-presets/main/install.ps1 | iex
 ```
 
+To try the beta branch (the Advanced menu lives there), either use the beta
+one-liner or set the branch before running the stable one:
+
+```powershell
+irm https://raw.githubusercontent.com/Talaxin/auto-filament-presets/beta/install.ps1 | iex
+# or: $env:AFP_BRANCH = 'beta'; irm .../main/install.ps1 | iex
+```
+
 Or clone it yourself:
 
 ```powershell
 git clone https://github.com/Talaxin/auto-filament-presets
 cd auto-filament-presets
+git checkout beta   # optional: beta features (Advanced menu)
 python install.py
 ```
 
