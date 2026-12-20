@@ -29,14 +29,13 @@ One-liner (downloads the latest version and starts the installer):
 irm https://raw.githubusercontent.com/Talaxin/auto-filament-presets/main/install.ps1 | iex
 ```
 
-To try the beta branch (the Advanced menu lives there), set the branch to
-download - the script itself can come from either branch:
+To try the beta branch (the Advanced menu lives there):
 
 ```powershell
-$env:AFP_BRANCH = 'beta'; irm https://raw.githubusercontent.com/Talaxin/auto-filament-presets/beta/install.ps1 | iex
+irm https://raw.githubusercontent.com/Talaxin/auto-filament-presets/beta/install-beta.ps1 | iex
 ```
 
-Unset it (`Remove-Item Env:AFP_BRANCH`) to go back to `main`.
+(It sets the branch for you; `install.ps1` on its own always downloads `main`.)
 
 Or clone it yourself:
 
