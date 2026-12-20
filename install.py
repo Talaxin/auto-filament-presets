@@ -611,7 +611,54 @@ def register_in_vendor(vendor_json, names, remove=False):
     return changed, len(fl)
 
 
+def _cp_running():
+    """PIDs of a running Creality Print process (Windows)."""
+    if os.name != "nt":
+        return []
+    try:
+        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq CrealityPrint.exe", "/FO", "CSV", "/NH"],
+                             capture_output=True, text=True, timeout=20).stdout
+    except Exception:
+        return []
+    pids = []
+    for line in out.splitlines():
+        parts = [p.strip('"') for p in line.split(",")]
+        if len(parts) >= 2 and parts[0].lower() == "crealityprint.exe" and parts[1].isdigit():
+            pids.append(int(parts[1]))
+    return pids
+
+
+def ensure_cp_closed(args=None):
+    """Close Creality Print before we touch its files, so it can't overwrite our edits on save.
+
+    Returns False if the user backed out.
+    """
+    pids = _cp_running()
+    if not pids:
+        return True
+    warn("Creality Print is running.")
+    warn("Save any open project first - unsaved changes will be lost if it is closed.")
+    if args is not None and getattr(args, "yes", False):
+        close = True
+    else:
+        close = ask_yes("Close Creality Print now?", True)
+    if not close:
+        info("Cancelled - close Creality Print yourself and try again.")
+        return False
+    for pid in pids:
+        subprocess.run(["taskkill", "/PID", str(pid)], capture_output=True)
+    for _ in range(20):
+        if not _cp_running():
+            info("Creality Print closed.")
+            return True
+        time.sleep(0.5)
+    warn("Creality Print did not close - close it yourself and try again.")
+    return False
+
+
 def install_cp(args, machine=None, dry_run=False, remove=False, presets=None):
+    if not dry_run and not ensure_cp_closed(args):
+        return False
     roots = cp_install_roots()
     if not roots:
         warn("No Creality Print install found (looked for resources/profiles/Creality.json).")
@@ -1618,6 +1665,8 @@ def edit_preset(args=None):
     where = choose("Edit it for...", ["Creality Print preset", "Printer library (K3/K2 via SSH)", "Both"],
                    allow_cancel=True)
     targets = ["cp", "printer"] if where == 2 else [["cp", "printer"][where]]
+    if "cp" in targets and not (args and args.dry_run) and not ensure_cp_closed(args):
+        return
     for t in targets:
         new = _edit_fields(name, t)
         if new:
