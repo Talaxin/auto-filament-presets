@@ -1296,39 +1296,172 @@ def _current_value(name, target, key):
         if key == "filament_density":
             return e["base"].get("density", "")
         return e["kvParam"].get(key, "")
+    p = _cp_preset_for(name)
+    if p and key in p:
+        v = p[key]
+        return v[0] if isinstance(v, list) and v else v
     if key == "filament_density":
         return FILAMENT_BY_NAME[name][3]
-    return FIELD_OVERRIDE_SHOWN.get(key, "")
+    return ""
 
 
-FIELD_OVERRIDE_SHOWN = {
-    "nozzle_temperature": "from FILAMENTS table", "nozzle_temperature_initial_layer": "from FILAMENTS table",
-    "hot_plate_temp": "from FILAMENTS table", "nozzle_temperature_range_low": "from FILAMENTS table",
-    "nozzle_temperature_range_high": "from FILAMENTS table", "filament_max_volumetric_speed": "from FILAMENTS table",
-}
+def _cp_preset_for(name):
+    """What the Creality Print preset for this preset name would contain."""
+    global _CP_PRESET_CACHE
+    if name in _CP_PRESET_CACHE:
+        return _CP_PRESET_CACHE[name]
+    p = None
+    try:
+        _, profiles = _find_cp_profiles()
+        if profiles:
+            vf, stem = _cp_base_for(name, profiles)
+            if stem:
+                base_json = json.load(open(vf / (stem + ".json"), encoding="utf-8"))
+                machines = []
+                cj = json.load(open(profiles / "Creality.json", encoding="utf-8"))
+                for m in cj.get("machine_list", []):
+                    nm = m.get("name") if isinstance(m, dict) else m
+                    if nm:
+                        machines.append(nm)
+                k3 = [m for m in machines if m.startswith("Creality K3")] or machines
+                p = make_preset(name, stem, base_json, k3)
+                p = apply_cp_overrides(name, p)
+            elif (vf / (name + ".json")).is_file():
+                # no base profile found: fall back to the preset already installed
+                p = json.load(open(vf / (name + ".json"), encoding="utf-8"))
+    except Exception:
+        p = None
+    _CP_PRESET_CACHE[name] = p
+    return p
+
+
+_CP_PRESET_CACHE = {}
+
+
+def _find_cp_profiles():
+    """The Creality Print profiles dir (asks if several are installed, once per run)."""
+    global _CP_PROFILES
+    if _CP_PROFILES:
+        return _CP_PROFILES
+    roots = cp_install_roots()
+    if not roots:
+        warn("No Creality Print install found (looked for resources/profiles/Creality.json).")
+        return None, None
+    if len(roots) > 1 and not sys.stdin.isatty():
+        roots = roots[:1]
+    elif len(roots) > 1:
+        idx = choose("Which Creality Print install?", [r[0] for r in roots], allow_cancel=True)
+        roots = [roots[idx]]
+    _CP_PROFILES = roots[0]
+    return _CP_PROFILES
+
+
+_CP_PROFILES = None
+
+
+def _cp_base_for(name, profiles):
+    """The base profile a preset would inherit from, or (None, None)."""
+    vf = profiles / "Creality" / "filament"
+    if not vf.is_dir():
+        return None, None
+    material = FILAMENT_BY_NAME[name][1]
+    machines = []
+    cj = json.load(open(profiles / "Creality.json", encoding="utf-8"))
+    for m in cj.get("machine_list", []):
+        nm = m.get("name") if isinstance(m, dict) else m
+        if nm:
+            machines.append(nm)
+    for machine in [m for m in machines if m.startswith("Creality K3")] or machines:
+        stem = find_base(vf, machine, material)
+        if stem:
+            return vf, stem
+    return vf, None
+
+
+def _editable_values(name, target):
+    """[(key, current value, is override)] of everything editable for this preset."""
+    values = {}
+
+    def add(k):
+        if k in values:
+            return
+        v = _current_value(name, target, k)
+        if isinstance(v, list):  # per-extruder lists: show one value when they agree
+            v = v[0] if len(set(map(str, v))) <= 1 else "[" + ", ".join(map(str, v)) + "]"
+        values[k] = (v if v not in ("", None) else "(default)", False)
+
+    for k in FIELD_ALIASES[target]:
+        if k == FIELD_ALIASES[target][k]:  # skip alias names
+            add(k)
+    for k in PRINTER_BED_KEYS if target == "printer" else PLATE_KEYS:
+        add(k)
+    overrides = load_overrides().get(name, {}).get(target) or {}
+    for k, v in overrides.items():
+        values[k] = (v, True)
+    return [(k, v, o) for k, (v, o) in values.items()]
+
+
+def _edit_value(name, target, key):
+    """Prompt for a single value. Returns the new value or None."""
+    cur = _current_value(name, target, key)
+    while True:
+        v = ask(f"{key}" + (f" (now {cur})" if cur not in ("", None) else "") + " = new value", "", allow_cancel=True)
+        if not v:
+            return None
+        if v.strip():
+            return v.strip()
 
 
 def _edit_fields(name, target):
-    """Ask for key = value pairs until an empty line. Returns {key: value}."""
+    """Walk the preset's values in the terminal and edit them in place.
+
+    Same keys as the preset picker: UP/DOWN move, ENTER edit, ESC done.
+    Returns {key: value} for the values that were changed (confirmed at the end).
+    """
+    what = "Creality Print preset" if target == "cp" else "printer library entry"
+    values = _editable_values(name, target)
     edits = {}
-    examples = "temp, bed, flow, retraction, density, or any raw key"
-    print(f"\nEdit {name} ({'Creality Print preset' if target == 'cp' else 'printer library entry'})")
-    print(f"Type key = value per line ({examples}); empty line when done.")
-    while True:
-        line = ask("key = value", "")
-        if not line:
-            break
-        if "=" not in line:
-            warn("use  key = value")
-            continue
-        k, v = (s.strip() for s in line.split("=", 1))
-        key = FIELD_ALIASES[target].get(k.lower(), k)
-        if not key or not v:
-            warn("need both a key and a value")
-            continue
-        cur = _current_value(name, target, key)
-        edits[key] = v
-        info(f"  {key} = {v}" + (f"   (was {cur})" if cur not in ("", None) else ""))
+    cursor = 0
+    screen = _Screen()
+    title = f"Edit {name} ({what})"
+    try:
+        while True:
+            cursor = max(0, min(cursor, len(values) - 1))
+            lines = [title, "  UP/DOWN move | ENTER edit a value | ESC done", ""]
+            for i, (k, v, is_override) in enumerate(values):
+                mark = ">" if i == cursor else " "
+                if k in edits:
+                    shown = f"{edits[k]}   (was {v})"
+                elif is_override:
+                    shown = f"{v}   (override)"
+                else:
+                    shown = v
+                lines.append(f"{mark} {k:<32} {shown}")
+            screen.draw(lines, focus=3 + cursor)
+            key = _read_key()
+            if key in ("esc", "q"):
+                break
+            if key == "up":
+                cursor = (cursor - 1) % len(values)
+            elif key == "down":
+                cursor = (cursor + 1) % len(values)
+            elif key in ("enter", " "):
+                screen.done()
+                k = values[cursor][0]
+                new = _edit_value(name, target, k)
+                if new is not None:
+                    edits[k] = new
+                screen = _Screen()
+            elif key in ("a", "d", "e", "c"):
+                pass
+    finally:
+        screen.done()
+    if not edits:
+        info("Nothing changed.")
+        return {}
+    info(f"{len(edits)} value(s) changed:")
+    for k, v in edits.items():
+        info(f"  {k} = {v}")
     return edits
 
 
