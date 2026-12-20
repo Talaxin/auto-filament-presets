@@ -16,6 +16,7 @@ import copy
 import json
 import os
 import re
+import hashlib
 import shutil
 import socket
 import subprocess
@@ -1224,6 +1225,42 @@ def retarget(entry, profile, target_inherits, material=None):
     return e
 
 
+def _unique_ids(lst, changed):
+    """Give every entry a distinct base.id (firmware keys materials by id).
+
+    Entries in `changed` (just added/updated) keep their id if it is free;
+    otherwise they get a stable 'U' + 4 hex digits hashed from their name.
+    Pre-existing entries are never rewritten.
+    """
+    seen = set()
+    for x in lst:
+        if x not in changed:
+            i = x["base"].get("id")
+            if i:
+                seen.add(i)
+    fixed = []
+    for x in lst:
+        if x not in changed:
+            continue
+        base = x["base"]
+        old = base.get("id")
+        if old and old not in seen:
+            seen.add(old)
+            continue
+        name = base.get("name") or ""
+        n = 0
+        while True:
+            h = hashlib.sha1(f"{name}#{n}".encode("utf-8")).hexdigest()[:4].upper()
+            new = "U" + h
+            if new not in seen:
+                break
+            n += 1
+        base["id"] = new
+        seen.add(new)
+        fixed.append((name, old, new))
+    return fixed
+
+
 def merge_entries(db, incoming, profile, replace=False):
     lst = db["result"]["list"]
     names = {x["base"].get("name"): x for x in lst}
@@ -1251,6 +1288,10 @@ def merge_entries(db, incoming, profile, replace=False):
         lst.append(retarget(e, profile, inherits, material))
         names[n] = lst[-1]
         added.append(n)
+    changed = [x for x in lst if x["base"].get("name") in set(added) | set(updated)]
+    fixed = _unique_ids(lst, changed)
+    for name, old, new in fixed:
+        info(f"  id {name}: {old} -> {new} (was already taken)")
     db["result"]["count"] = len(lst)
     return added, skipped, updated
 
@@ -1821,9 +1862,207 @@ and the root password. Nothing is uploaded anywhere.
 # ---------------------------------------------------------------------------
 # main
 # ---------------------------------------------------------------------------
+KAMP_K3_DIR = HERE / "kamp-k3"
+
+KAMP_K3_OPTIONS = [
+    ("install", "Install KAMP-K3 (full install + firmware-update persistence)"),
+    ("update", "Update KAMP-K3 files + persistence payload (keeps settings)"),
+    ("status", "Check KAMP-K3 status on the printer"),
+    ("revert", "Revert KAMP-K3 (restore configs, remove files + boot hook)"),
+    ("unpersist", "Remove only the boot self-heal hook"),
+    ("cp8", "Patch Creality Print K3 profiles (CP7/CP8: start gcode + object labels)"),
+    ("config", "Edit purge / wipe / mesh settings on the printer"),
+]
+
+
+def _kamp_k3_ssh(args):
+    """Reuse this run's printer connection if present, else prompt for one.
+
+    KAMP-K3 only supports the Creality K3: only K3 printers are offered,
+    and a connection to anything else is refused.
+    """
+    host = getattr(args, "host", None) or _LAST_HOST
+    pw = getattr(args, "password", None) or (_LAST_PW if _LAST_HOST else None)
+    if not (host and pw):
+        saved = [d for d in load_saved_printers()
+                 if (d.get("label") or "").strip().lower() == "k3"]
+        if not saved:
+            warn("No saved K3 printer. KAMP-K3 only installs on the Creality K3.")
+            return None, None
+        options = [f"{d.get('label')} at {d['host']}" for d in saved]
+        options.append("A new printer (enter IP and password)")
+        idx = choose("Which K3 printer?", options, allow_cancel=True)
+        if idx < len(saved):
+            host, pw = saved[idx]["host"], saved[idx]["password"]
+        else:
+            host = ""
+            while not host:
+                host = ask("Printer IP address")
+            pw = ask_password("Root password")
+    p = prompt_connection(argparse.Namespace(host=host, password=pw))
+    try:
+        label = (p.label or "").strip()
+        if not (label == "K3" or label.startswith("K3 ")):
+            warn(f"{label or p.host} is not a K3. "
+                 f"KAMP-K3 only installs on the Creality K3.")
+            return None, None
+        return p.host, pw
+    finally:
+        p.close()
+
+
+def _kamp_k3_script():
+    script = KAMP_K3_DIR / "install_k3.py"
+    if not script.is_file():
+        warn(f"KAMP-K3 installer not found at {script}")
+        return None
+    return script
+
+
+def kamp_k3_config_editor(args):
+    """Edit the purge / wipe / mesh settings in KAMP_Settings.cfg over SSH."""
+    host, pw = _kamp_k3_ssh(args)
+    try:
+        import paramiko
+    except ImportError:
+        warn("paramiko is not installed (needed for printer access).")
+        if not ask_yes("Install it now with pip?", True):
+            return
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "paramiko"])
+        import paramiko
+    path = "/mnt/UDISK/printer_data/config/KAMP/KAMP_Settings.cfg"
+    c = paramiko.SSHClient()
+    c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    c.connect(host, username="root", password=pw, timeout=20,
+              look_for_keys=False, allow_agent=False)
+    try:
+        _, out, _ = c.exec_command(f"cat {path}", timeout=30)
+        text = out.read().decode(errors="replace")
+        if "variable_" not in text:
+            warn(f"{path} not found - is KAMP-K3 installed on {host}?")
+            return
+        lines = text.splitlines()
+        keys = []
+        for line in lines:
+            m = re.match(r"variable_(\w+):", line)
+            if m:
+                keys.append(m.group(1))
+        while True:
+            try:
+                idx = choose(f"KAMP settings on {host} - which one?",
+                             keys + ["Back"], allow_cancel=True)
+            except Cancelled:
+                return
+            if idx == len(keys):
+                return
+            key = keys[idx]
+            old = next((ln.split(":", 1)[1].strip().split()[0] for ln in lines
+                        if ln.startswith(f"variable_{key}:")), "")
+            try:
+                new = ask(f"variable_{key} (now {old}) = new value", "", allow_cancel=True)
+            except Cancelled:
+                return
+            if not new:
+                continue
+            for i, ln in enumerate(lines):
+                if ln.startswith(f"variable_{key}:"):
+                    comment = ln.split("#", 1)[1] if "#" in ln else ""
+                    lines[i] = (f"variable_{key}: {new.strip()}"
+                                + (f"                # {comment}" if comment else ""))
+            text = "\n".join(lines) + "\n"
+            i, o, e = c.exec_command(f"cat > {path}", timeout=30)
+            o.channel.sendall(text.encode("utf-8"))
+            o.channel.shutdown_write()
+            err = e.read().decode(errors="replace")
+            if err.strip():
+                warn(err.strip())
+            info(f"variable_{key} = {new.strip()} saved.")
+            if ask_yes("Restart Klipper so it takes effect?", True):
+                c.exec_command("/etc/init.d/klipper restart", timeout=60)
+                info("Klipper restarting ...")
+    finally:
+        c.close()
+
+
+def kamp_k3_menu(args=None):
+    """Sub-menu for KAMP-K3 setup, persistence and Creality Print patches."""
+    while True:
+        try:
+            idx = choose("KAMP-K3 - what do you want to do?",
+                         [label for _, label in KAMP_K3_OPTIONS] + ["Back"],
+                         allow_cancel=True)
+        except Cancelled:
+            return
+        if idx == len(KAMP_K3_OPTIONS):
+            return
+        action = KAMP_K3_OPTIONS[idx][0]
+        if action == "cp8":
+            script = HERE / "kamp-k3" / "patch_cp.py"
+            if not script.is_file():
+                warn(f"Not found: {script}")
+                continue
+            try:
+                if choose("Patch Creality Print K3 profiles?",
+                          ["Yes, edit and save the CP7/CP8 K3 profiles automatically",
+                           "No, just show me the start gcode"],
+                          allow_cancel=True) == 0:
+                    subprocess.run([sys.executable, str(script)],
+                                   cwd=str(KAMP_K3_DIR))
+                else:
+                    from importlib import util as _imp
+                    spec = _imp.spec_from_file_location("patch_cp", script)
+                    mod = _imp.module_from_spec(spec)
+                    spec.loader.exec_module(mod)
+                    print("\nK3 machine start gcode (CP7 and CP8):\n")
+                    print(mod.NEW_START)
+                    print()
+            except Cancelled:
+                print("\n(cancelled)\n")
+            continue
+        if action == "config":
+            try:
+                kamp_k3_config_editor(args)
+            except Cancelled:
+                print("\n(cancelled)\n")
+            continue
+        script = _kamp_k3_script()
+        if not script:
+            continue
+        try:
+            host, pw = _kamp_k3_ssh(args)
+        except Cancelled:
+            print("\n(cancelled)\n")
+            continue
+        if not host:
+            continue
+        cmd = [sys.executable, str(script), "--host", host, "--password", pw]
+        if action == "install":
+            cmd.append("--persist")
+            if choose("Install KAMP-K3 on the K3? It jailbreaks the file "
+                      "system (SD-card overlay) and edits Klipper configs. "
+                      "No warranty - still being tested.",
+                      ["Yes, continue (you will see a disclaimer and a final "
+                       "confirm next)",
+                       "No, cancel"], allow_cancel=True) == 1:
+                continue
+        elif action == "update":
+            cmd.append("--persist")
+            cmd.append("--yes")
+        elif action == "status":
+            cmd.append("--detect")
+        elif action == "revert":
+            cmd.append("--revert")
+        elif action == "unpersist":
+            cmd.append("--unpersist")
+        if getattr(args, "dry_run", False):
+            cmd.append("--dry-run")
+        subprocess.run(cmd, cwd=str(KAMP_K3_DIR))
+
+
 def advanced_menu(args=None):
     """Sub-menu for advanced tools. Returns to the main menu on Cancel / Back."""
-    tools = [("edit", "Edit a preset (Creality Print and/or printer library)"),
+    tools = [("kamp", "Install KAMP-K3 (adaptive mesh + purge)"),
+             ("edit", "Edit a preset (Creality Print and/or printer library)"),
              ("clear", "Clear overrides for a preset (reset to built-in)")]
     while True:
         try:
@@ -1835,7 +2074,9 @@ def advanced_menu(args=None):
             return
         action = tools[idx][0]
         try:
-            if action == "edit":
+            if action == "kamp":
+                kamp_k3_menu(args)
+            elif action == "edit":
                 edit_preset(args)
             elif action == "clear":
                 clear_overrides(args)

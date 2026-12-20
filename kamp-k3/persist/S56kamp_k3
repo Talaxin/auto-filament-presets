@@ -1,0 +1,66 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Talaxin
+# Part of KAMP-K3.
+#
+# KAMP-K3 boot self-heal. Installed to /etc/init.d/S56kamp_k3 (inside the
+# SD-card virtual overlay) by install_k3.py --persist. Runs AFTER Klipper
+# (S55) so it never races the Klipper start.
+#
+# It restores KAMP-K3 from the payload copy on the SD card when a firmware
+# update wipes /mnt/UDISK or when printer.cfg / gcode_macro.cfg no longer
+# contain the KAMP patches. Without any modifications it only logs and
+# exits, so it is safe to leave enabled.
+
+PAYLOAD=/mnt/SDCARD/kamp_k3/payload
+CONFIG=/mnt/UDISK/printer_data/config
+EXTRAS=/usr/share/klipper/klippy/extras
+LOG=/mnt/SDCARD/kamp_k3/kamp_k3.log
+MARKER=kamp_k3_managed
+
+log() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"
+}
+
+# Wait for the SD card and UDISK (fstab runs before us, but be tolerant).
+for _ in $(seq 1 20); do
+    [ -d "$CONFIG" ] && [ -d "$PAYLOAD" ] && mountpoint -q /mnt/SDCARD && break
+    sleep 1
+done
+
+[ -d "$PAYLOAD" ] || exit 0
+mkdir -p "$(dirname "$LOG")"
+
+need=0
+[ -f "$EXTRAS/restore_bed_mesh.py" ] || need=1
+grep -q 'KAMP/KAMP_Settings.cfg' "$CONFIG/printer.cfg" 2>/dev/null || need=1
+grep -q 'Hijacked by KAMP-K3' "$CONFIG/gcode_macro.cfg" 2>/dev/null || need=1
+[ "$need" -eq 1 ] || exit 0
+
+log "KAMP-K3 installation incomplete; restoring from payload"
+
+mkdir -p "$CONFIG/KAMP" "$CONFIG/backups"
+TS=$(date '+%Y%m%d_%H%M%S')
+BACKUP="$CONFIG/backups/kamp_k3_autorestore_$TS"
+mkdir -p "$BACKUP"
+[ -f "$CONFIG/printer.cfg" ] && cp "$CONFIG/printer.cfg" "$BACKUP/"
+[ -f "$CONFIG/gcode_macro.cfg" ] && cp "$CONFIG/gcode_macro.cfg" "$BACKUP/"
+
+# 1. Extras module (requires the overlay: /usr is writable there).
+cp -f "$PAYLOAD/extras/restore_bed_mesh.py" "$EXTRAS/" \
+    && log "restored extras/restore_bed_mesh.py"
+
+# 2. KAMP configuration files.
+cp -f "$PAYLOAD/KAMP/"*.cfg "$CONFIG/KAMP/" && log "restored KAMP/*.cfg"
+
+# 3. Config patches (idempotent; marker-tagged so removal is exact).
+python3 "$PAYLOAD/kamp_k3_patch.py" --config-dir "$CONFIG" \
+    --extras "$EXTRAS" --marker "$MARKER" >> "$LOG" 2>&1 \
+    && log "config patches applied" || log "config patches FAILED"
+
+if ! cmp -s "$PAYLOAD/KAMP/KAMP_Settings.cfg" "$CONFIG/KAMP/KAMP_Settings.cfg"; then
+    log "WARNING: KAMP_Settings.cfg differs from payload (user edits?)"
+fi
+
+# 4. Restart Klipper only if something changed.
+/etc/init.d/klipper restart >/dev/null 2>&1 && log "klipper restarted"
