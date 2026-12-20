@@ -169,6 +169,14 @@ def warn(msg):
     print(f"WARNING: {msg}")
 
 
+def warn_bold(msg):
+    """A warning that stands out (bold red when the terminal supports colours)."""
+    text = f"WARNING: {msg}"
+    if sys.stdout.isatty() and os.environ.get("NO_COLOR") is None:
+        text = f"\x1b[1;31m{text}\x1b[0m"
+    print(text)
+
+
 def die(msg, code=1):
     print(f"ERROR: {msg}")
     sys.exit(code)
@@ -636,8 +644,8 @@ def ensure_cp_closed(args=None):
     pids = _cp_running()
     if not pids:
         return True
-    warn("Creality Print is running.")
-    warn("Save any open project first - unsaved changes will be lost if it is closed.")
+    warn_bold("Creality Print is running.")
+    warn_bold("Save any open project first - unsaved changes will be lost if it is closed.")
     if args is not None and getattr(args, "yes", False):
         close = True
     else:
@@ -646,13 +654,14 @@ def ensure_cp_closed(args=None):
         info("Cancelled - close Creality Print yourself and try again.")
         return False
     for pid in pids:
-        subprocess.run(["taskkill", "/PID", str(pid)], capture_output=True)
+        # a GUI app ignores a polite close request, so force it
+        subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
     for _ in range(20):
         if not _cp_running():
             info("Creality Print closed.")
             return True
         time.sleep(0.5)
-    warn("Creality Print did not close - close it yourself and try again.")
+    warn_bold("Creality Print did not close - close it yourself and try again.")
     return False
 
 
